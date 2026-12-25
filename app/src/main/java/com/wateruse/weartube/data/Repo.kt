@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 object Repo {
 
     // YouTube Music artist browse pages default to music releases and tracks.
-    private const val CHANNEL_VIDEOS_PARAMS: String? = null
+    private val CHANNEL_VIDEOS_PARAMS: String? = null
 
     // ---- search ----
 
