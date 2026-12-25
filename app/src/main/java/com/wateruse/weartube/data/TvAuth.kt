@@ -2,38 +2,40 @@ package com.wateruse.weartube.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import com.wateruse.weartube.BuildConfig
-import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 
 /**
- * Google OAuth 2.0 device authorization for Wear OS.
+ * YouTube TV device-code sign-in, matching WearTube's original TVHTML5 flow.
+ * The short code is entered by the user in a browser; this app never handles
+ * the Google password. The resulting token is used for authenticated TV
+ * InnerTube feeds, not attached to anonymous player/stream requests.
  *
- * The user enters the short code in a browser at the verification URL. The
- * watch never collects a Google password. Tokens are used for read-only
- * YouTube Data API access; public catalogue playback remains independent.
- *
- * Configure an OAuth client of type "TVs and Limited Input devices" through
- * YT_OAUTH_CLIENT_ID and YT_OAUTH_CLIENT_SECRET at build time.
+ * Credentials are supplied at build time through GitHub Actions secrets:
+ * YT_OAUTH_CLIENT_ID and YT_OAUTH_CLIENT_SECRET.
  */
 object TvAuth {
-    private const val DEVICE_CODE_URL = "https://oauth2.googleapis.com/device/code"
-    private const val TOKEN_URL = "https://oauth2.googleapis.com/token"
-    private const val SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
-    private const val DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+    private const val DEVICE_CODE_URL = "https://www.youtube.com/o/oauth2/device/code"
+    private const val TOKEN_URL = "https://www.youtube.com/o/oauth2/token"
+    private const val SCOPE = "https://www.googleapis.com/auth/youtube"
+    private const val DEVICE_GRANT = "http://oauth.net/grant_type/device/1.0"
     private const val KEY_ALIAS = "schnecke.music.google.refresh.v1"
+    private val JSON = "application/json".toMediaType()
 
     private val clientId: String get() = BuildConfig.GOOGLE_OAUTH_CLIENT_ID.trim()
     private val clientSecret: String get() = BuildConfig.GOOGLE_OAUTH_CLIENT_SECRET.trim()
@@ -58,8 +60,6 @@ object TvAuth {
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("schnecke_music_tv_auth", Context.MODE_PRIVATE)
-        // Keep short-lived access tokens in memory only. The refresh token is
-        // encrypted with an Android Keystore AES-GCM key before it is persisted.
         accessToken = null
         expiresAtMs = 0
     }
@@ -92,23 +92,20 @@ object TvAuth {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, encryptionKey())
         val encrypted = cipher.doFinal(value.toByteArray(StandardCharsets.UTF_8))
-        val combined = cipher.iv + encrypted
-        return Base64.encodeToString(combined, Base64.NO_WRAP)
+        return Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
     }
 
-    private fun decryptRefreshToken(value: String): String? {
-        return try {
-            val combined = Base64.decode(value, Base64.NO_WRAP)
-            if (combined.size <= 12) return null
-            val iv = combined.copyOfRange(0, 12)
-            val encrypted = combined.copyOfRange(12, combined.size)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, encryptionKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(encrypted), StandardCharsets.UTF_8)
-        } catch (error: Exception) {
-            Log.w("SchneckeAuth", "Could not decrypt saved Google token: " + error.message)
-            null
-        }
+    private fun decryptRefreshToken(value: String): String? = try {
+        val combined = Base64.decode(value, Base64.NO_WRAP)
+        if (combined.size <= 12) return null
+        val iv = combined.copyOfRange(0, 12)
+        val encrypted = combined.copyOfRange(12, combined.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, encryptionKey(), GCMParameterSpec(128, iv))
+        String(cipher.doFinal(encrypted), StandardCharsets.UTF_8)
+    } catch (error: Exception) {
+        Log.w("SchneckeAuth", "Could not decrypt saved Google token: " + error.message)
+        null
     }
 
     val refreshToken: String?
@@ -129,45 +126,48 @@ object TvAuth {
         val expiresInSec: Int,
     )
 
-    private fun postForm(url: String, form: FormBody.Builder): JSONObject {
+    private fun post(url: String, body: JSONObject): JSONObject {
         val request = Request.Builder()
             .url(url)
-            .post(form.build())
+            .post(body.toString().toRequestBody(JSON))
+            .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .build()
 
         Net.client.newCall(request).execute().use { response ->
             val responseText = response.body?.string().orEmpty()
             if (responseText.isBlank()) {
-                throw IOException("Google OAuth returned an empty response (HTTP " + response.code + ").")
+                throw IOException("YouTube TV OAuth returned an empty response (HTTP " + response.code + ").")
             }
             val json = try {
                 JSONObject(responseText)
             } catch (_: Exception) {
-                throw IOException("Google OAuth returned an unreadable response (HTTP " + response.code + ").")
+                throw IOException("YouTube TV OAuth returned an unreadable response (HTTP " + response.code + ").")
             }
             if (!response.isSuccessful && json.optString("error").isBlank()) {
-                throw IOException("Google OAuth HTTP " + response.code)
+                throw IOException("YouTube TV OAuth HTTP " + response.code)
             }
             return json
         }
     }
 
-    /** Request a short-lived user code from Google's documented device endpoint. */
+    /** Request a short-lived TV device code using the original WearTube protocol. */
     fun requestDeviceCode(): DeviceCode {
         ensureInitialized()
         if (!credentialsConfigured) throw IOException(configurationMessage)
 
-        val response = postForm(
+        val response = post(
             DEVICE_CODE_URL,
-            FormBody.Builder()
-                .add("client_id", clientId)
-                .add("scope", SCOPE),
+            JSONObject()
+                .put("client_id", clientId)
+                .put("scope", SCOPE)
+                .put("device_id", UUID.randomUUID().toString().replace("-", ""))
+                .put("device_model", "ytlr::"),
         )
         val deviceCode = response.optString("device_code")
         if (deviceCode.isBlank()) {
             val detail = response.optString("error_description").ifBlank { response.optString("error") }
-            throw IOException("Could not request a Google sign-in code: " + detail)
+            throw IOException("Could not request a YouTube TV sign-in code: " + detail)
         }
 
         pollIntervalSec = response.optInt("interval", 5).coerceAtLeast(5)
@@ -183,14 +183,14 @@ object TvAuth {
     /** Poll once; false means approval is still pending. */
     fun pollOnce(deviceCode: String): Boolean {
         ensureInitialized()
-        val form = FormBody.Builder()
-            .add("client_id", clientId)
-            .add("device_code", deviceCode)
-            .add("grant_type", DEVICE_GRANT)
-
-        if (clientSecret.isNotBlank()) form.add("client_secret", clientSecret)
-
-        val response = postForm(TOKEN_URL, form)
+        val response = post(
+            TOKEN_URL,
+            JSONObject()
+                .put("client_id", clientId)
+                .put("client_secret", clientSecret)
+                .put("code", deviceCode)
+                .put("grant_type", DEVICE_GRANT),
+        )
         val access = response.optString("access_token")
         if (access.isNotBlank()) {
             store(
@@ -209,7 +209,7 @@ object TvAuth {
             }
             else -> {
                 val detail = response.optString("error_description").ifBlank { error }
-                throw IOException(detail.ifBlank { "Google sign-in failed." })
+                throw IOException(detail.ifBlank { "YouTube TV sign-in failed." })
             }
         }
     }
@@ -222,11 +222,11 @@ object TvAuth {
         if (!refresh.isNullOrBlank()) {
             editor.putString("refresh_enc", encryptRefreshToken(refresh))
         }
-        // Access tokens are deliberately not persisted.
+        // Access tokens stay in memory; only the encrypted refresh token persists.
         editor.remove("access").remove("expires_at").apply()
     }
 
-    /** Refresh the account token when needed. Call from an IO dispatcher. */
+    /** Refresh the TV access token when needed. Call from an IO dispatcher. */
     fun refreshIfNeeded(): String? {
         ensureInitialized()
         if (accessToken != null && expiresAtMs > System.currentTimeMillis()) return accessToken
@@ -234,28 +234,29 @@ object TvAuth {
         if (!credentialsConfigured) return null
 
         return try {
-            val form = FormBody.Builder()
-                .add("client_id", clientId)
-                .add("refresh_token", refresh)
-                .add("grant_type", "refresh_token")
-            if (clientSecret.isNotBlank()) form.add("client_secret", clientSecret)
-
-            val response = postForm(TOKEN_URL, form)
+            val response = post(
+                TOKEN_URL,
+                JSONObject()
+                    .put("client_id", clientId)
+                    .put("client_secret", clientSecret)
+                    .put("refresh_token", refresh)
+                    .put("grant_type", "refresh_token"),
+            )
             val access = response.optString("access_token")
             if (access.isBlank()) {
-                Log.w("SchneckeAuth", "Google token refresh failed: " + response.optString("error"))
+                Log.w("SchneckeAuth", "YouTube TV token refresh failed: " + response.optString("error"))
                 null
             } else {
                 store(access, null, response.optInt("expires_in", 3600))
                 access
             }
         } catch (error: Exception) {
-            Log.w("SchneckeAuth", "Google token refresh error: " + error.message)
+            Log.w("SchneckeAuth", "YouTube TV token refresh error: " + error.message)
             null
         }
     }
 
-    /** Force the next API request to refresh the short-lived access token. */
+    /** Force the next authenticated TV request to refresh the short-lived token. */
     fun invalidateAccessToken() {
         accessToken = null
         expiresAtMs = 0
