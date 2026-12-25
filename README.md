@@ -47,7 +47,7 @@ Open the **Actions** tab, choose **Build WearTube Music APK**, and download the
 `WearTube-Music-debug-apk` artifact after the workflow completes.
 
 The project uses Android Gradle Plugin 9.3.1, Gradle 9.5.0, JDK 17, and Android
-SDK Platform 37.
+SDK Platform 37.1.
 
 For a local build with Android SDK components installed:
 
