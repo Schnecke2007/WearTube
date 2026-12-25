@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
@@ -107,7 +108,7 @@ fun OfflineScreen() {
                 }
             }
             if (tracks.isEmpty()) {
-                item { EmptyNote("No offline audio yet. Add a file stored on this watch.") }
+                item { OfflineEmptyNote("No offline audio yet. Add a file stored on this watch.") }
             } else {
                 item { SectionHeader("On this watch") }
                 items(tracks, key = { it.uri }) { track ->
@@ -144,4 +145,16 @@ fun OfflineScreen() {
             }
         }
     }
+}
+
+
+@Composable
+private fun OfflineEmptyNote(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.caption2,
+        color = MaterialTheme.colors.secondary,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+    )
 }
