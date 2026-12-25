@@ -4,9 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Feed assembly on top of YouTube Music's public catalogue surface and local
- * playback state. Google account identity/subscriptions/playlists are read
- * separately through the official YouTube Data API.
+ * Feed assembly on top of YouTube Music's catalogue surface and the original
+ * WearTube TVHTML5 account feeds. Player requests remain anonymous.
  */
 object Repo {
     suspend fun search(query: String): Page<SearchItem> = withContext(Dispatchers.IO) {
@@ -71,7 +70,34 @@ object Repo {
         val forYou: List<Video>,
     )
 
+    /**
+     * Signed-in home uses the same TVHTML5 feeds as the original WearTube:
+     * FEsubscriptions and FEwhat_to_watch. If sign-in is unavailable, retain
+     * the public YouTube Music home catalogue.
+     */
     suspend fun homeFeed(): HomeFeed = withContext(Dispatchers.IO) {
+        if (TvAuth.isSignedIn && TvAuth.refreshIfNeeded() != null) {
+            val recommendations = try {
+                Parsers.videos(InnerTube.tvBrowse("FEwhat_to_watch"))
+            } catch (error: Exception) {
+                android.util.Log.w("WTAuth", "TV recommendations unavailable: " + error.message)
+                emptyList()
+            }
+            val subscriptions = try {
+                Parsers.videos(InnerTube.tvBrowse("FEsubscriptions"))
+            } catch (error: Exception) {
+                android.util.Log.w("WTAuth", "TV subscription feed unavailable: " + error.message)
+                emptyList()
+            }
+            if (recommendations.isNotEmpty() || subscriptions.isNotEmpty()) {
+                val seen = subscriptions.mapTo(HashSet()) { it.id }
+                return@withContext HomeFeed(
+                    subscriptionVideos = subscriptions,
+                    forYou = recommendations.filter { seen.add(it.id) },
+                )
+            }
+        }
+
         val response = InnerTube.browse("FEmusic_home")
         HomeFeed(subscriptionVideos = emptyList(), forYou = Parsers.videos(response))
     }
@@ -82,25 +108,35 @@ object Repo {
     private var accountChannelsAt: Long = 0
     private var accountPlaylistsAt: Long = 0
 
-    /** Subscriptions in the linked YouTube account, fetched with YouTube Data API v3. */
+    /** Subscribed channels from the signed-in TVHTML5 account (FEchannels). */
     suspend fun accountChannels(forceRefresh: Boolean = false): List<Channel> = withContext(Dispatchers.IO) {
-        val token = TvAuth.refreshIfNeeded() ?: return@withContext emptyList()
-        val cacheFresh = System.currentTimeMillis() - accountChannelsAt < ACCOUNT_CACHE_MS
-        if (!forceRefresh && cacheFresh) return@withContext accountChannelsCache
+        if (!TvAuth.isSignedIn || TvAuth.refreshIfNeeded() == null) return@withContext emptyList()
+        val fresh = System.currentTimeMillis() - accountChannelsAt < ACCOUNT_CACHE_MS
+        if (!forceRefresh && fresh) return@withContext accountChannelsCache
 
-        val list = GoogleApi.mySubscriptions(token)
+        val list = try {
+            Parsers.channelTiles(InnerTube.tvBrowse("FEchannels"))
+        } catch (error: Exception) {
+            android.util.Log.w("WTAuth", "TV account channels unavailable: " + error.message)
+            emptyList()
+        }
         accountChannelsCache = list
         accountChannelsAt = System.currentTimeMillis()
         list
     }
 
-    /** Playlists owned by the linked YouTube account, fetched with YouTube Data API v3. */
+    /** Playlists from the signed-in TVHTML5 account, including Watch Later / Likes. */
     suspend fun accountPlaylists(forceRefresh: Boolean = false): List<Playlist> = withContext(Dispatchers.IO) {
-        val token = TvAuth.refreshIfNeeded() ?: return@withContext emptyList()
-        val cacheFresh = System.currentTimeMillis() - accountPlaylistsAt < ACCOUNT_CACHE_MS
-        if (!forceRefresh && cacheFresh) return@withContext accountPlaylistsCache
+        if (!TvAuth.isSignedIn || TvAuth.refreshIfNeeded() == null) return@withContext emptyList()
+        val fresh = System.currentTimeMillis() - accountPlaylistsAt < ACCOUNT_CACHE_MS
+        if (!forceRefresh && fresh) return@withContext accountPlaylistsCache
 
-        val list = GoogleApi.myPlaylists(token)
+        val list = try {
+            Parsers.playlistTiles(InnerTube.tvBrowse("FEplaylist_aggregation"))
+        } catch (error: Exception) {
+            android.util.Log.w("WTAuth", "TV account playlists unavailable: " + error.message)
+            emptyList()
+        }
         accountPlaylistsCache = list
         accountPlaylistsAt = System.currentTimeMillis()
         list
