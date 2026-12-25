@@ -6,7 +6,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.net.URLEncoder
 import java.util.Locale
 
 /**
@@ -270,18 +269,35 @@ object InnerTube {
     fun nextContinuation(token: String): JSONObject =
         musicPost("next", JSONObject().put("context", musicContext()).put("continuation", token))
 
-    /** Search suggestions; client=firefox returns plain JSON: ["q", ["s1","s2",...]] */
+    /** Search suggestions from YouTube Music only. */
     fun suggestions(q: String): List<String> {
-        val url = "https://suggestqueries-clients6.youtube.com/complete/search" +
-                "?client=firefox&ds=yt&hl=${hl()}&q=${URLEncoder.encode(q, "UTF-8")}"
-        val req = Request.Builder().url(url).header("User-Agent", WEB_UA).build()
-        Net.client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return emptyList()
-            val arr = JSONArray(resp.body!!.string())
-            val out = ArrayList<String>()
-            val list = arr.optJSONArray(1) ?: return emptyList()
-            for (i in 0 until list.length()) out.add(list.optString(i))
-            return out
+        val response = musicPost(
+            "music/get_search_suggestions",
+            JSONObject().put("context", musicContext()).put("input", q)
+        )
+        val out = LinkedHashSet<String>()
+        fun walk(node: Any?) {
+            when (node) {
+                is JSONObject -> {
+                    val renderer = node.optJSONObject("searchSuggestionRenderer")
+                    if (renderer != null) {
+                        val suggestion = renderer.optJSONObject("suggestion")
+                        val simple = suggestion?.optString("simpleText").orEmpty()
+                        val runs = suggestion?.optJSONArray("runs")
+                        val label = if (simple.isNotBlank()) simple else buildString {
+                            if (runs != null) for (i in 0 until runs.length()) {
+                                append(runs.optJSONObject(i)?.optString("text").orEmpty())
+                            }
+                        }
+                        if (label.isNotBlank()) out.add(label)
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) walk(node.opt(keys.next()))
+                }
+                is JSONArray -> for (i in 0 until node.length()) walk(node.opt(i))
+            }
         }
+        walk(response)
+        return out.toList().take(8)
     }
 }
