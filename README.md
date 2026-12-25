@@ -10,14 +10,15 @@ Designed for round and square Wear OS displays, including Galaxy Watch devices.
 - **YouTube Music catalogue** — searches songs through the YouTube Music
   WEB_REMIX client and uses the Music home surface.
 - **Song search and playback** — watch keyboard or voice input, Music search
-  suggestions, a YouTube Music player-client path with upstream WearTube fallback,
-  audio-first playback, background audio through Media3, system media controls,
-  and a persistent mini player.
-- **Google account sign-in** — link a YouTube account using Google's TV/device
-  code flow. The watch displays a short code; approve it in a browser without
-  entering a password on the watch.
-- **Account library** — view the linked account's YouTube subscriptions and
-  playlists through the official YouTube Data API.
+  suggestions, audio-first playback, background audio through Media3, system
+  media controls, and a persistent mini player. Stream resolution uses the
+  original WearTube Android/iOS player-client order.
+- **Google account sign-in** — link a YouTube account using WearTube's original
+  TV device-code flow. The watch displays a short code; approve it in a browser
+  without entering a password on the watch.
+- **Account library** — view the linked account's subscription feed, subscribed
+  channels, recommendations, and playlists through the original TVHTML5
+  InnerTube account endpoints.
 - **Offline MP3 library** — import an audio file stored on the watch or
   available through the Android file picker. Non-MP3 audio is decoded and
   converted locally to MP3 at 192 kbit/s, then copied to private app storage.
@@ -27,11 +28,9 @@ Designed for round and square Wear OS displays, including Galaxy Watch devices.
 
 ### Google TV-code sign-in setup
 
-Google device authorization requires an OAuth client created specifically for
-**TVs and Limited Input devices**. Create it in the Google Cloud Console,
-configure the OAuth consent screen, and enable the **YouTube Data API v3**.
-The app requests the YouTube read-only scope. Configure the OAuth client ID
-and client secret as build-time values; do not commit them into source files.
+The sign-in implementation follows the original WearTube TV device-code
+protocol and uses a client ID and client secret supplied at build time. Do not
+commit OAuth client secrets into source files.
 
 For a local Gradle build, add these entries to your user-level
 ~/.gradle/gradle.properties:
@@ -68,8 +67,9 @@ imported.
 ## Releases
 
 Schnecke Music APK builds are published on this repository's GitHub Releases
-page. Version 0.3.2 is a Wear OS debug APK intended for direct testing; it is
-not a Play Store production-signed package.
+page. Check the release notes for the current version and build type; debug
+APKs are intended for direct testing and are not Play Store production-signed
+packages.
 
 ## Install on Wear OS
 
@@ -87,8 +87,8 @@ use the IP address and port displayed there.
 
 The repository includes GitHub Actions workflows for building a debug APK
 and publishing a pre-release. Open the **Actions** tab, choose
-**Build Schnecke Music APK**, and download the **Schnecke-Music-debug-apk**
-artifact after the workflow completes.
+**Build Schnecke Music APK**, and download the artifact after the workflow
+completes.
 
 The project uses Android Gradle Plugin 9.3.1, Kotlin Compose plugin 2.5.0,
 Gradle 9.5.0, JDK 17, and Android SDK Platform 37.1.
@@ -108,10 +108,10 @@ app/build/outputs/apk/debug/app-debug.apk
 ## Technical notes
 
 The app uses the YouTube Music WEB_REMIX client for catalogue, search, browse,
-suggestions, and Music next-page data. The media player uses Media3/ExoPlayer and the original WearTube ranged-stream
-resolver, with an Android Music player-client attempt first for Music catalogue
-tracks. Its direct stream URLs go straight to Media3; the original YouTube
-clients retain the original WearTube ranged-stream fallback. YouTube Music's
+suggestions, and Music next-page data. The media player uses Media3/ExoPlayer
+and the original WearTube ranged-stream resolver with its upstream Android/iOS
+player clients. TV account tokens are used only for TVHTML5 account feeds and
+are not attached to anonymous player or media-stream requests. YouTube Music's
 unofficial internal endpoints can change without notice.
 
 Schnecke Music is an unofficial independent client. It is not affiliated with,
