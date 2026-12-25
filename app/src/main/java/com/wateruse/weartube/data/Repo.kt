@@ -21,7 +21,8 @@ import kotlinx.coroutines.withContext
  */
 object Repo {
 
-    private const val CHANNEL_VIDEOS_PARAMS = "EgZ2aWRlb3M%3D"
+    // YouTube Music artist browse pages default to music releases and tracks.
+    private const val CHANNEL_VIDEOS_PARAMS: String? = null
 
     // ---- search ----
 
@@ -95,53 +96,10 @@ object Repo {
      * For You: related videos of up to 3 recently watched videos, deduped.
      */
     suspend fun homeFeed(): HomeFeed = withContext(Dispatchers.IO) {
-        // Signed in to the TV client: serve the account's REAL feeds.
-        if (TvAuth.isSignedIn && TvAuth.refreshIfNeeded() != null) {
-            val recs = try { Parsers.videos(InnerTube.tvBrowse("FEwhat_to_watch")) } catch (e: Exception) {
-                android.util.Log.w("WTAuth", "FEwhat_to_watch failed: ${e.message}"); emptyList()
-            }
-            val subsFeed = try { Parsers.videos(InnerTube.tvBrowse("FEsubscriptions")) } catch (e: Exception) {
-                android.util.Log.w("WTAuth", "FEsubscriptions failed: ${e.message}"); emptyList()
-            }
-            android.util.Log.i("WTAuth", "TV feeds: recs=${recs.size} subs=${subsFeed.size}")
-            if (recs.isNotEmpty() || subsFeed.isNotEmpty()) {
-                val seen = HashSet<String>()
-                subsFeed.forEach { seen.add(it.id) }
-                return@withContext HomeFeed(subsFeed, recs.filter { seen.add(it.id) })
-            }
-            // both empty -> fall through to the local strategy below
-        }
-        coroutineScope {
-            val accountChannels = if (Auth.token != null) GoogleApi.mySubscriptions() else emptyList()
-            val subs = accountChannels.ifEmpty { Store.subscriptions() }.take(20)
-            val gate = Semaphore(4)
-            val perChannel = subs.map { ch ->
-                async {
-                    gate.withPermit {
-                        try {
-                            Parsers.videos(InnerTube.browse(ch.id, CHANNEL_VIDEOS_PARAMS)).take(5)
-                        } catch (_: Exception) { emptyList() }
-                    }
-                }
-            }.map { it.await() }
-
-            val subVideos = interleave(perChannel)
-
-            val recents = Store.history().take(3)
-            val relatedLists = recents.map { v ->
-                async {
-                    gate.withPermit {
-                        try { related(v.id).take(10) } catch (_: Exception) { emptyList() }
-                    }
-                }
-            }.map { it.await() }
-            val seen = HashSet<String>()
-            subVideos.forEach { seen.add(it.id) }
-            Store.history().take(50).forEach { seen.add(it.id) }
-            val forYou = interleave(relatedLists).filter { seen.add(it.id) }
-
-            HomeFeed(subVideos, forYou)
-        }
+        // Use the YouTube Music home surface; do not mix in regular YouTube video feeds.
+        val response = InnerTube.browse("FEmusic_home")
+        val music = Parsers.videos(response)
+        HomeFeed(subscriptionVideos = emptyList(), forYou = music)
     }
 
     /**
