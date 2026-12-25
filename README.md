@@ -10,8 +10,9 @@ Designed for round and square Wear OS displays, including Galaxy Watch devices.
 - **YouTube Music catalogue** — searches songs through the YouTube Music
   WEB_REMIX client and uses the Music home surface.
 - **Song search and playback** — watch keyboard or voice input, Music search
-  suggestions, audio-first playback, background audio through Media3, system
-  media controls, and a persistent mini player.
+  suggestions, a YouTube Music player-client path with upstream WearTube fallback,
+  audio-first playback, background audio through Media3, system media controls,
+  and a persistent mini player.
 - **Google account sign-in** — link a YouTube account using Google's TV/device
   code flow. The watch displays a short code; approve it in a browser without
   entering a password on the watch.
@@ -67,7 +68,7 @@ imported.
 ## Releases
 
 Schnecke Music APK builds are published on this repository's GitHub Releases
-page. Version 0.3.0 is a Wear OS debug APK intended for direct testing; it is
+page. Version 0.3.1 is a Wear OS debug APK intended for direct testing; it is
 not a Play Store production-signed package.
 
 ## Install on Wear OS
@@ -107,8 +108,9 @@ app/build/outputs/apk/debug/app-debug.apk
 ## Technical notes
 
 The app uses the YouTube Music WEB_REMIX client for catalogue, search, browse,
-suggestions, and Music next-page data. The media player uses Media3/ExoPlayer
-and the existing stream resolver for online playback. YouTube Music's
+suggestions, and Music next-page data. The media player uses Media3/ExoPlayer and the original WearTube ranged-stream
+resolver, with an Android Music player-client attempt first for Music catalogue
+tracks and the original YouTube clients as fallback. YouTube Music's
 unofficial internal endpoints can change without notice.
 
 Schnecke Music is an unofficial independent client. It is not affiliated with,

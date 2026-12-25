@@ -12,14 +12,10 @@ import java.util.Locale
  * Raw InnerTube (youtubei/v1) transport.
  *
  * Client selection rules (hard-won on WristTube + re-measured here 2026-08-18):
- *  - player: OLD PINNED client versions only. Current versions get SABR responses
- *    that withhold every stream URL (ANDROID 20.50+/21.x -> 0/25 URLs; 20.10.38 -> 25/25).
- *  - ANDROID 20.10.38 comes FIRST on this platform: googlevideo enforces per-video
- *    that the transport looks like the claimed client, so claiming IOS from Android's
- *    TLS stack gets 403s on enforced videos (measured: same URL+headers 206 via curl,
- *    403 in-app; dQw4w9WgXcQ grandfathered, n61ULEU7CO0 enforced).
- *  - The stream request User-Agent must match the client that issued the URLs.
- *  - search/browse/next: WEB client. The player request stays anonymous, always.
+ *  - YouTube Music playback tries the Android Music player client on music.youtube.com first.
+ *  - The original WearTube pinned Android/iOS clients remain as fallbacks for compatibility.
+ *  - The stream request User-Agent must match the player client that issued the URLs.
+ *  - Music catalogue/search uses WEB_REMIX; playback is resolved independently.
  */
 object InnerTube {
 
@@ -30,9 +26,34 @@ object InnerTube {
     private const val MUSIC_CLIENT_ID = "67"
     private const val MUSIC_SONG_FILTER = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
 
-    data class PlayerClient(val name: String, val version: String, val headerId: String, val ua: String)
+    data class PlayerClient(
+        val name: String,
+        val version: String,
+        val headerId: String,
+        val ua: String,
+        val baseUrl: String = BASE,
+        val origin: String = "https://www.youtube.com",
+        val referer: String = "https://www.youtube.com/",
+        val useVisitorData: Boolean = false,
+    )
 
+    /**
+     * Music-first playback client, followed by the upstream WearTube clients.
+     * The Android Music app uses client id 21 and the music.youtube.com player
+     * endpoint. If Google changes or blocks this client, StreamResolver falls
+     * through to the original Android/iOS clients.
+     */
     val playerClients = listOf(
+        PlayerClient(
+            name = "ANDROID_MUSIC",
+            version = "9.47.52",
+            headerId = "21",
+            ua = "com.google.android.apps.youtube.music/9.47.52 (Linux; U; Android 14) gzip",
+            baseUrl = MUSIC_BASE,
+            origin = "https://music.youtube.com",
+            referer = "https://music.youtube.com/",
+            useVisitorData = true,
+        ),
         PlayerClient("ANDROID", "20.10.38", "3", "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"),
         PlayerClient("IOS", "20.10.4", "5", iosUserAgent("20.10.4")),
         PlayerClient("IOS", "21.32.4", "5", iosUserAgent("21.32.4")),
@@ -91,14 +112,15 @@ object InnerTube {
         }
     }
 
-    private fun playerContext(client: PlayerClient): JSONObject {
+    private fun playerContext(client: PlayerClient, visitorData: String? = null): JSONObject {
         val c = JSONObject()
             .put("clientName", client.name)
             .put("clientVersion", client.version)
             .put("hl", hl())
             .put("gl", gl())
             .put("userAgent", client.ua)
-        if (client.name == "IOS") {
+
+        if (client.name.startsWith("IOS")) {
             c.put("deviceMake", "Apple")
                 .put("deviceModel", "iPhone16,2")
                 .put("osName", "iPhone")
@@ -107,8 +129,42 @@ object InnerTube {
             c.put("osName", "Android")
                 .put("osVersion", "14")
                 .put("androidSdkVersion", 34)
+            if (client.name == "ANDROID_MUSIC") {
+                c.put("deviceMake", "Google")
+                    .put("deviceModel", "Pixel 8")
+            }
         }
+
+        if (!visitorData.isNullOrBlank()) c.put("visitorData", visitorData)
         return JSONObject().put("client", c)
+    }
+
+    @Volatile
+    private var musicVisitorData: String? = null
+
+    /** Get the anonymous visitor id used by the YouTube Music web/app surfaces. */
+    private fun getMusicVisitorData(): String? {
+        musicVisitorData?.let { return it }
+        return try {
+            val request = Request.Builder()
+                .url("$MUSIC_BASE/sw.js_data")
+                .header("User-Agent", WEB_UA)
+                .header("Origin", "https://music.youtube.com")
+                .header("Referer", "https://music.youtube.com/")
+                .build()
+            Net.client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val payload = response.body?.string().orEmpty()
+                // sw.js_data contains a quoted Cgt…/Cgs… visitorData token.
+                val match = Regex("\\\"(Cg[ts][^\\\"]+)\\\"").find(payload)
+                    ?: Regex("\\\"(Cg[^\\\"]{20,})\\\"").find(payload)
+                    ?: return null
+                match.groupValues[1].also { musicVisitorData = it }
+            }
+        } catch (error: Exception) {
+            android.util.Log.w("WTStream", "YouTube Music visitorData unavailable: ${error.message}")
+            null
+        }
     }
 
     private fun post(endpoint: String, body: JSONObject, web: Boolean, client: PlayerClient? = null): JSONObject {
@@ -139,12 +195,35 @@ object InnerTube {
     // ---- endpoints ----
 
     fun player(videoId: String, client: PlayerClient): JSONObject {
+        val visitorData = if (client.useVisitorData) getMusicVisitorData() else null
         val body = JSONObject()
-            .put("context", playerContext(client))
+            .put("context", playerContext(client, visitorData))
             .put("videoId", videoId)
             .put("contentCheckOk", true)
             .put("racyCheckOk", true)
-        return post("player", body, web = false, client = client)
+
+        val request = Request.Builder()
+            .url("${client.baseUrl}/player?prettyPrint=false")
+            .post(body.toString().toRequestBody(JSON))
+            .header("Content-Type", "application/json")
+            .header("User-Agent", client.ua)
+            .header("X-YouTube-Client-Name", client.headerId)
+            .header("X-YouTube-Client-Version", client.version)
+            .header("X-Goog-Api-Format-Version", "1")
+            .header("Origin", client.origin)
+            .header("X-Origin", client.origin)
+            .header("Referer", client.referer)
+            .apply {
+                if (!visitorData.isNullOrBlank()) header("X-Goog-Visitor-Id", visitorData)
+            }
+            .build()
+
+        Net.client.newCall(request).execute().use { response ->
+            val payload = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IOException("player HTTP ${response.code}")
+            if (payload.isBlank()) throw IOException("player returned an empty response")
+            return JSONObject(payload)
+        }
     }
 
     /** Search the YouTube Music catalog. WearTube intentionally requests songs only. */

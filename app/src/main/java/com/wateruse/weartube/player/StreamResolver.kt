@@ -167,21 +167,29 @@ object StreamResolver {
     /** Device language -> audioIsDefault -> lowest bitrate (untagged formats compete on bitrate). */
     private fun pickAudio(adaptive: JSONArray?): String? {
         adaptive ?: return null
-        data class A(val url: String, val bitrate: Long, val langMatch: Boolean, val isDefault: Boolean, val tagged: Boolean)
+        data class A(
+            val url: String,
+            val bitrate: Long,
+            val langMatch: Boolean,
+            val isDefault: Boolean,
+            val codecRank: Int,
+        )
         val lang = Locale.getDefault().language
         val all = ArrayList<A>()
         for (i in 0 until adaptive.length()) {
             val f = adaptive.optJSONObject(i) ?: continue
-            val mime = f.optString("mimeType")
-            if (!mime.startsWith("audio/mp4") || !mime.contains("mp4a")) continue
+            val mime = f.optString("mimeType").lowercase(Locale.ROOT)
+            val isAac = mime.startsWith("audio/mp4") && mime.contains("mp4a")
+            val isOpus = mime.startsWith("audio/webm") && mime.contains("opus")
+            if (!isAac && !isOpus) continue
+
             val url = f.optString("url")
-            if (url.isEmpty()) continue
-            // itags 599/600 are the "ultralow" AAC/Opus DRC renditions. They are the
-            // lowest-bitrate mp4a entries, so a naive cheapest-wins pick lands on them,
-            // and their googlevideo URLs 403 every chunk on this client (measured on
-            // the watch 2026-08-18: itag 599 -> 16 consecutive 403s, playback dead).
+            if (url.isBlank()) continue
+
+            // These ultra-low DRC variants are known to return repeated 403s.
             val itag = f.optInt("itag")
             if (itag == 599 || itag == 600) continue
+
             val track = f.optJSONObject("audioTrack")
             all.add(
                 A(
@@ -189,14 +197,16 @@ object StreamResolver {
                     bitrate = f.optLong("bitrate"),
                     langMatch = track?.optString("id")?.startsWith(lang) == true,
                     isDefault = track?.optBoolean("audioIsDefault") == true,
-                    tagged = track != null,
+                    codecRank = if (isAac) 0 else 1,
                 )
             )
         }
         if (all.isEmpty()) return null
+
+        // Keep the intended language/default track, then prefer broadly supported AAC.
         all.firstOrNull { it.langMatch }?.let { return it.url }
         all.firstOrNull { it.isDefault }?.let { return it.url }
-        return all.minByOrNull { it.bitrate }?.url
+        return all.minWithOrNull(compareBy<A>({ it.codecRank }, { it.bitrate }))?.url
     }
 
     /** Choose the rendition for the current settings. */
