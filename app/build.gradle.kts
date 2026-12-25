@@ -10,7 +10,11 @@ val keystoreFile = rootProject.file("weartube.keystore")
 
 android {
     namespace = "com.wateruse.weartube"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.wateruse.weartube"
