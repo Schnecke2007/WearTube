@@ -73,7 +73,7 @@ jobs:
 
           Included:
           - YouTube Music catalogue, search and audio playback.
-          - Google device-code sign-in (requires a configured Google OAuth client of type TVs and Limited Input devices).
+          - Google device-code sign-in for the YouTube read-only scope (requires the repository Actions secrets YT_OAUTH_CLIENT_ID and YT_OAUTH_CLIENT_SECRET, configured from a Google OAuth client of type TVs and Limited Input devices).
           - Local offline conversion of user-selected audio files to MP3, saved in private app storage.
 
           Offline limitation:
