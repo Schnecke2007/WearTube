@@ -15,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import com.wateruse.weartube.data.Auth
 import com.wateruse.weartube.data.Settings
 import com.wateruse.weartube.data.Store
+import com.wateruse.weartube.data.OfflineLibrary
 import com.wateruse.weartube.data.TvAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -24,6 +25,7 @@ import com.wateruse.weartube.ui.CommentsScreen
 import com.wateruse.weartube.ui.DetailsScreen
 import com.wateruse.weartube.ui.HomeScreen
 import com.wateruse.weartube.ui.LibraryScreen
+import com.wateruse.weartube.ui.OfflineScreen
 import com.wateruse.weartube.ui.MiniPlayer
 import com.wateruse.weartube.ui.LibrarySectionScreen
 import com.wateruse.weartube.ui.PlaylistScreen
@@ -49,6 +51,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(applicationContext)
+        OfflineLibrary.init(applicationContext)
         Settings.init(applicationContext)
         Auth.init(applicationContext)
         TvAuth.init(applicationContext)
@@ -135,9 +138,15 @@ private fun WearTubeNav(
                 onOpenSearch = { nav.navigate("search") },
                 onOpenLibrary = { nav.navigate("library") },
                 onOpenNowPlaying = {
-                    com.wateruse.weartube.player.PlayerController.nowPlaying.value?.let { openVideo(it.id) }
+                    com.wateruse.weartube.player.PlayerController.nowPlaying.value?.let {
+                        if (it.id.startsWith("local:")) nav.navigate("offline") else openVideo(it.id)
+                    }
                 },
+                onOpenOffline = { nav.navigate("offline") },
             )
+        }
+        composable("offline") {
+            OfflineScreen()
         }
         composable("search") {
             SearchScreen(onSearch = ::openSearchResults)
@@ -204,7 +213,9 @@ private fun WearTubeNav(
         }
     }
         if (!onPlayerScreen) {
-            MiniPlayer(onOpen = { id -> nav.navigate("video/$id") })
+            MiniPlayer(onOpen = { id ->
+                if (id.startsWith("local:")) nav.navigate("offline") else nav.navigate("video/$id")
+            })
         }
     }
 }
