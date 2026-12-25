@@ -402,6 +402,39 @@ object Parsers {
         return title to owner
     }
 
+    /**
+     * A YouTube Music song row. WEB_REMIX uses musicResponsiveListItemRenderer,
+     * whose first flex column is the song title and whose watch endpoint carries
+     * the playable video ID. The parser deliberately ignores album/artist cards.
+     */
+    private fun musicSongFromRenderer(r: JSONObject): Video? {
+        val watch = firstObject(r, "watchEndpoint")
+        val id = r.optJSONObject("playlistItemData")?.optString("videoId").orEmpty()
+            .ifEmpty { watch?.optString("videoId").orEmpty() }
+        if (id.length != 11) return null
+
+        val columns = r.optJSONArray("flexColumns")
+        fun columnText(index: Int): String {
+            val column = columns?.optJSONObject(index) ?: return ""
+            return text(firstObject(column, "text"))
+        }
+
+        val title = columnText(0)
+        if (title.isBlank()) return null
+        val artist = columnText(1)
+        val duration = r.optJSONArray("fixedColumns")?.let { fixed ->
+            text(firstObject(fixed.optJSONObject(0), "text"))
+        }.orEmpty()
+
+        return Video(
+            id = id,
+            title = title,
+            channel = artist,
+            duration = duration,
+            thumb = thumbFrom(r),
+        )
+    }
+
     // ---------- page-level parsers ----------
 
     /** All video/channel/playlist items of a response, document order, deduped. */
@@ -412,13 +445,14 @@ object Parsers {
             response,
             setOf(
                 "lockupViewModel", "videoRenderer", "compactVideoRenderer",
-                "gridVideoRenderer", "tileRenderer",
+                "gridVideoRenderer", "tileRenderer", "musicResponsiveListItemRenderer",
                 "channelRenderer", "playlistRenderer",
             )
         )
         for ((key, obj) in found) {
             val item: SearchItem? = when (key) {
                 "lockupViewModel" -> itemFromLockup(obj)
+                "musicResponsiveListItemRenderer" -> musicSongFromRenderer(obj)?.let { SearchItem.V(it) }
                 "videoRenderer", "compactVideoRenderer", "gridVideoRenderer" ->
                     videoFromRenderer(obj)?.let { SearchItem.V(it) }
                 "tileRenderer" -> videoFromTile(obj)?.let { SearchItem.V(it) }
