@@ -11,14 +11,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
-import androidx.lifecycle.lifecycleScope
-import com.wateruse.weartube.data.Auth
 import com.wateruse.weartube.data.Settings
 import com.wateruse.weartube.data.Store
 import com.wateruse.weartube.data.OfflineLibrary
-import com.wateruse.weartube.data.TvAuth
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import com.wateruse.weartube.player.PlayerScreen
 import com.wateruse.weartube.ui.ChannelScreen
 import com.wateruse.weartube.ui.CommentsScreen
@@ -31,7 +26,6 @@ import com.wateruse.weartube.ui.LibrarySectionScreen
 import com.wateruse.weartube.ui.PlaylistScreen
 import com.wateruse.weartube.ui.ResultsScreen
 import com.wateruse.weartube.ui.SearchScreen
-import com.wateruse.weartube.ui.TvSignInScreen
 import com.wateruse.weartube.ui.WearTubeTheme
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -53,8 +47,6 @@ class MainActivity : ComponentActivity() {
         Store.init(applicationContext)
         OfflineLibrary.init(applicationContext)
         Settings.init(applicationContext)
-        Auth.init(applicationContext)
-        TvAuth.init(applicationContext)
         // Media3 needs to post a media notification to hold the foreground service
         // that keeps audio alive in the background.
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
@@ -63,8 +55,6 @@ class MainActivity : ComponentActivity() {
         ) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         }
-        // silent token refresh; consent (if ever needed) only happens via the Library sign-in flow
-        lifecycleScope.launch(Dispatchers.IO) { Auth.fetchToken(null) }
         // Debug hooks: adb shell am start ... --es open_video <id> / open_playlist /
         // open_channel / open_tab.
         //
@@ -196,12 +186,10 @@ private fun WearTubeNav(
             LibraryScreen(
                 onOpenVideo = ::openVideo,
                 onOpenChannel = ::openChannel,
-                onOpenSection = { nav.navigate("library/$it") },
-                onSignIn = { nav.navigate("signin") },
+                onOpenSection = {
+                    if (it == "offline") nav.navigate("offline") else nav.navigate("library/$it")
+                },
             )
-        }
-        composable("signin") {
-            TvSignInScreen(onSignedIn = { nav.popBackStack() })
         }
         composable("library/{section}") { entry ->
             LibrarySectionScreen(
