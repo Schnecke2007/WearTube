@@ -173,6 +173,17 @@ fun LibraryScreen(
                 )
             }
 
+            item {
+                Chip(
+                    onClick = { onOpenSection("offline") },
+                    label = { Text("Offline music") },
+                    secondaryLabel = { Text("Music stored on this watch") },
+                    icon = { Icon(Icons.Filled.PlaylistPlay, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
             item { SectionHeader("Settings") }
             item {
                 var height by remember { mutableStateOf(Settings.preferredHeight) }
