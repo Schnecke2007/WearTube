@@ -28,6 +28,12 @@ YouTube Music app. WearTube Music does not download, decrypt, rip, or bypass
 those protected streams. To listen to a YouTube Music Premium download offline,
 use the official YouTube Music app.
 
+## Releases
+
+WearTube Music APK builds are published on the repository's GitHub Releases
+page. Version 0.2.0 is a Wear OS debug APK intended for direct testing; it is
+not a Play Store production-signed package.
+
 ## Install on Wear OS
 
 The APK can be installed over wireless debugging:
