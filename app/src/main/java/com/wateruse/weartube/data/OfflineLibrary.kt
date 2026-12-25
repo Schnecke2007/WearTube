@@ -42,7 +42,7 @@ object OfflineLibrary {
      * Copy the chosen file into the app's private offline directory. This makes
      * an imported track independent from a cloud/document provider afterwards.
      */
-    fun import(context: Context, source: Uri, title: String): Track = synchronized(lock) {
+    fun importTrack(context: Context, source: Uri, title: String): Track = synchronized(lock) {
         val directory = File(context.filesDir, "offline-music").apply { mkdirs() }
         val mime = context.contentResolver.getType(source).orEmpty()
         val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
