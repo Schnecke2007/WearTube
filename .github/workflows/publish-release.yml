@@ -7,9 +7,6 @@ on:
     paths:
       - .github/workflows/publish-release.yml
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
 
 permissions:
   contents: write
