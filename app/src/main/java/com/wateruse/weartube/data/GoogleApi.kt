@@ -6,37 +6,37 @@ import org.json.JSONObject
 import java.io.IOException
 
 /**
- * YouTube Data API v3 — used ONLY for account identity: the signed-in user's
- * subscriptions and playlists. Content browsing and playback stay on anonymous
- * InnerTube (personal OAuth tokens aren't valid there, and this keeps quota tiny:
- * one subscriptions.list + one playlists.list per feed refresh).
+ * YouTube Data API v3 account access. Tokens come from the Google device-code
+ * authorization flow and are passed explicitly; no second sign-in mechanism
+ * or shared global token is used.
  */
 object GoogleApi {
-
     private const val BASE = "https://www.googleapis.com/youtube/v3"
 
-    private fun get(url: String): JSONObject {
-        val token = Auth.token ?: throw IOException("not signed in")
-        val req = Request.Builder()
+    private fun get(url: String, accessToken: String): JSONObject {
+        val request = Request.Builder()
             .url(url)
-            .header("Authorization", "Bearer $token")
+            .header("Authorization", "Bearer " + accessToken)
             .build()
-        Net.client.newCall(req).execute().use { resp ->
-            if (resp.code == 401) {
-                Auth.invalidateToken()
-                throw IOException("token rejected")
+        Net.client.newCall(request).execute().use { response ->
+            if (response.code == 401) {
+                TvAuth.invalidateAccessToken()
+                throw IOException("Google rejected the access token; it will be refreshed on retry.")
             }
-            if (!resp.isSuccessful) throw IOException("Data API HTTP ${resp.code}")
-            return JSONObject(resp.body!!.string())
+            if (!response.isSuccessful) throw IOException("YouTube Data API HTTP " + response.code)
+            return JSONObject(response.body?.string().orEmpty())
         }
     }
 
-    /** The account's channel subscriptions (first 50, newest activity first). */
-    fun mySubscriptions(): List<Channel> {
+    /** The signed-in account's channel subscriptions (first 50). */
+    fun mySubscriptions(accessToken: String): List<Channel> {
         val out = ArrayList<Channel>()
         try {
-            val resp = get("$BASE/subscriptions?part=snippet&mine=true&maxResults=50&order=unread")
-            val items = resp.optJSONArray("items") ?: return out
+            val response = get(
+                "$BASE/subscriptions?part=snippet&mine=true&maxResults=50&order=unread",
+                accessToken,
+            )
+            val items = response.optJSONArray("items") ?: return out
             for (i in 0 until items.length()) {
                 val snippet = items.optJSONObject(i)?.optJSONObject("snippet") ?: continue
                 val channelId = snippet.optJSONObject("resourceId")?.optString("channelId").orEmpty()
@@ -52,18 +52,21 @@ object GoogleApi {
                     )
                 )
             }
-        } catch (e: Exception) {
-            Log.w("WTAuth", "mySubscriptions failed: ${e.message}")
+        } catch (error: Exception) {
+            Log.w("SchneckeAuth", "mySubscriptions failed: " + error.message)
         }
         return out
     }
 
-    /** The account's own playlists (first 50). */
-    fun myPlaylists(): List<Playlist> {
+    /** The signed-in account's own playlists (first 50). */
+    fun myPlaylists(accessToken: String): List<Playlist> {
         val out = ArrayList<Playlist>()
         try {
-            val resp = get("$BASE/playlists?part=snippet,contentDetails&mine=true&maxResults=50")
-            val items = resp.optJSONArray("items") ?: return out
+            val response = get(
+                "$BASE/playlists?part=snippet,contentDetails&mine=true&maxResults=50",
+                accessToken,
+            )
+            val items = response.optJSONArray("items") ?: return out
             for (i in 0 until items.length()) {
                 val item = items.optJSONObject(i) ?: continue
                 val id = item.optString("id")
@@ -79,8 +82,8 @@ object GoogleApi {
                     )
                 )
             }
-        } catch (e: Exception) {
-            Log.w("WTAuth", "myPlaylists failed: ${e.message}")
+        } catch (error: Exception) {
+            Log.w("SchneckeAuth", "myPlaylists failed: " + error.message)
         }
         return out
     }

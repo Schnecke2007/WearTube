@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,36 +34,48 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MusicNote
 import com.wateruse.weartube.data.OfflineLibrary
 import com.wateruse.weartube.player.PlayerController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun OfflineScreen() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val state = rememberScalingLazyListState(initialCenterItemIndex = 0)
     var tracks by remember { mutableStateOf(OfflineLibrary.tracks()) }
     var message by remember { mutableStateOf<String?>(null) }
+    var importing by remember { mutableStateOf(false) }
 
     val importAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
+        if (uri != null && !importing) {
             val displayName = runCatching {
                 context.contentResolver.query(
                     uri,
                     arrayOf(OpenableColumns.DISPLAY_NAME),
                     null,
                     null,
-                    null
+                    null,
                 )?.use { cursor ->
                     if (cursor.moveToFirst()) cursor.getString(0) else null
                 }
             }.getOrNull()
             val title = displayName?.substringBeforeLast('.', displayName)
                 ?.takeIf { it.isNotBlank() } ?: "Local audio"
-            runCatching {
-                OfflineLibrary.importTrack(context, uri, title)
-            }.onSuccess {
-                tracks = OfflineLibrary.tracks()
-                message = "Copied to offline storage"
-            }.onFailure { error ->
-                message = "Import failed: ${error.message ?: "unknown error"}"
+
+            importing = true
+            message = "Converting audio to MP3…"
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { OfflineLibrary.importTrack(context, uri, title) }
+                }
+                result.onSuccess {
+                    tracks = OfflineLibrary.tracks()
+                    message = "MP3 created and saved offline."
+                }.onFailure { failure ->
+                    message = "Conversion failed: " + (failure.message ?: "unknown error")
+                }
+                importing = false
             }
         }
     }
@@ -78,12 +91,12 @@ fun OfflineScreen() {
             ),
             autoCentering = null,
         ) {
-            item { SectionHeader("Offline music") }
+            item { SectionHeader("Offline MP3 music") }
             item {
                 Chip(
-                    onClick = { importAudio.launch(arrayOf("audio/*")) },
-                    label = { Text("Add audio file") },
-                    secondaryLabel = { Text("Copy audio into this watch's offline storage") },
+                    onClick = { if (!importing) importAudio.launch(arrayOf("audio/*")) },
+                    label = { Text(if (importing) "Converting…" else "Add audio file") },
+                    secondaryLabel = { Text("Convert local audio to MP3 and save it") },
                     icon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
                     colors = ChipDefaults.primaryChipColors(),
                     modifier = Modifier.fillMaxWidth(),
@@ -91,7 +104,7 @@ fun OfflineScreen() {
             }
             item {
                 Text(
-                    "Imported files are copied to app storage and play without a network connection. YouTube Music Premium downloads stay inside the official YouTube Music app.",
+                    "Selected local audio is converted to MP3 (192 kbit/s) and stored on this watch. YouTube Music Premium downloads stay inside the official app.",
                     style = MaterialTheme.typography.caption2,
                     color = MaterialTheme.colors.secondary,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
@@ -108,7 +121,7 @@ fun OfflineScreen() {
                 }
             }
             if (tracks.isEmpty()) {
-                item { OfflineEmptyNote("No offline audio yet. Add a file stored on this watch.") }
+                item { OfflineEmptyNote("No offline MP3 files yet. Add an audio file stored on this watch.") }
             } else {
                 item { SectionHeader("On this watch") }
                 items(tracks, key = { it.uri }) { track ->
@@ -116,7 +129,7 @@ fun OfflineScreen() {
                         onClick = {
                             PlayerController.ensureService(context)
                             PlayerController.playLocal(Uri.parse(track.uri), track.title)
-                            message = "Playing offline"
+                            message = "Playing offline MP3"
                         },
                         label = {
                             Text(
@@ -125,7 +138,7 @@ fun OfflineScreen() {
                                 overflow = TextOverflow.Ellipsis,
                             )
                         },
-                        secondaryLabel = { Text("Tap to play offline") },
+                        secondaryLabel = { Text("Play offline MP3") },
                         icon = { Icon(Icons.Filled.MusicNote, contentDescription = null) },
                         colors = ChipDefaults.secondaryChipColors(),
                         modifier = Modifier.fillMaxWidth(),
@@ -136,7 +149,7 @@ fun OfflineScreen() {
                             tracks = OfflineLibrary.tracks()
                             message = "Removed from offline library"
                         },
-                        label = { Text("Remove ${track.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = { Text("Remove " + track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
                         colors = ChipDefaults.secondaryChipColors(),
                         modifier = Modifier.fillMaxWidth(),
@@ -146,7 +159,6 @@ fun OfflineScreen() {
         }
     }
 }
-
 
 @Composable
 private fun OfflineEmptyNote(text: String) {

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
@@ -36,6 +37,7 @@ import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
 import com.wateruse.weartube.data.Repo
+import com.wateruse.weartube.data.TvAuth
 import com.wateruse.weartube.player.PlayerController
 
 @Composable
@@ -45,6 +47,7 @@ fun HomeScreen(
     onOpenLibrary: () -> Unit,
     onOpenNowPlaying: () -> Unit,
     onOpenOffline: () -> Unit,
+    onOpenAccount: () -> Unit,
 ) {
     val state = rememberScalingLazyListState(initialCenterItemIndex = 0)
     var feed by remember { mutableStateOf<Repo.HomeFeed?>(null) }
@@ -69,7 +72,9 @@ fun HomeScreen(
     ) {
         ScalingLazyColumn(
             state = state,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 28.dp, bottom = 28.dp, start = 8.dp, end = 8.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                top = 28.dp, bottom = 28.dp, start = 8.dp, end = 8.dp
+            ),
             autoCentering = null,
             modifier = Modifier,
         ) {
@@ -106,9 +111,28 @@ fun HomeScreen(
 
             item {
                 Chip(
+                    onClick = onOpenAccount,
+                    label = {
+                        Text(if (TvAuth.isSignedIn) "YouTube account connected" else "Sign in to YouTube Music")
+                    },
+                    secondaryLabel = {
+                        Text(if (TvAuth.isSignedIn) "Manage account" else "Sign in with a TV code")
+                    },
+                    icon = { Icon(Icons.Filled.AccountCircle, contentDescription = null) },
+                    colors = if (TvAuth.isSignedIn) {
+                        ChipDefaults.primaryChipColors()
+                    } else {
+                        ChipDefaults.secondaryChipColors()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            item {
+                Chip(
                     onClick = onOpenOffline,
-                    label = { Text("Offline music") },
-                    secondaryLabel = { Text("Play audio stored on this watch") },
+                    label = { Text("Offline music (MP3)") },
+                    secondaryLabel = { Text("Convert and save audio on this watch") },
                     icon = { Icon(Icons.Filled.MusicNote, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors(),
                     modifier = Modifier.fillMaxWidth(),
@@ -124,13 +148,13 @@ fun HomeScreen(
                 if (f != null) {
                     if (f.subscriptionVideos.isNotEmpty()) {
                         item { SectionHeader("Subscriptions") }
-                        items(f.subscriptionVideos, key = { "s${it.id}" }) { v ->
+                        items(f.subscriptionVideos, key = { "s" + it.id }) { v ->
                             VideoCard(v) { NavCache.put(v); onOpenVideo(v.id) }
                         }
                     }
                     if (f.forYou.isNotEmpty()) {
                         item { SectionHeader("For you") }
-                        items(f.forYou, key = { "f${it.id}" }) { v ->
+                        items(f.forYou, key = { "f" + it.id }) { v ->
                             VideoCard(v) { NavCache.put(v); onOpenVideo(v.id) }
                         }
                     }

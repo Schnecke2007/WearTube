@@ -1,6 +1,6 @@
-# WearTube Music
+# Schnecke Music
 
-An independent music player for Wear OS, built from the WearTube project. It
+A standalone music player for Wear OS, built from the WearTube project. It
 runs directly on the watch and does not require a companion phone app.
 
 Designed for round and square Wear OS displays, including Galaxy Watch devices.
@@ -9,63 +9,100 @@ Designed for round and square Wear OS displays, including Galaxy Watch devices.
 
 - **YouTube Music catalogue** — searches songs through the YouTube Music
   WEB_REMIX client and uses the Music home surface.
-- **Song search** — watch keyboard or voice input, Music search suggestions,
-  and song-focused result parsing.
-- **Music playback** — background audio through Media3, system media controls,
-  watch-face media chip, audio-first playback, and a persistent mini player.
-- **Local offline library** — import audio files from the watch into WearTube
-  Music's private app storage and play them without an internet connection.
-- **Personal library** — local watch-later list, listening history, playlists,
-  and playback-position tracking where supported by the source.
+- **Song search and playback** — watch keyboard or voice input, Music search
+  suggestions, audio-first playback, background audio through Media3, system
+  media controls, and a persistent mini player.
+- **Google account sign-in** — link a YouTube account using Google's TV/device
+  code flow. The watch displays a short code; approve it in a browser without
+  entering a password on the watch.
+- **Account library** — view the linked account's YouTube subscriptions and
+  playlists through the official YouTube Data API.
+- **Offline MP3 library** — import an audio file stored on the watch or
+  available through the Android file picker. Non-MP3 audio is decoded and
+  converted locally to MP3 at 192 kbit/s, then copied to private app storage.
+  Existing MP3 files are copied without re-encoding to avoid quality loss.
+- **Personal library** — local watch-later list, listening history, and saved
+  playlists.
 
-### Offline mode limitations
+### Google TV-code sign-in setup
 
-Offline mode is for audio files that you own or are otherwise authorised to
-store locally. Imported files are copied into the app's private storage.
+Google device authorization requires an OAuth client created specifically for
+**TVs and Limited Input devices**. Create it in the Google Cloud Console,
+configure the OAuth consent screen, and enable the **YouTube Data API v3**.
+The app requests the YouTube read-only scope. Configure the OAuth client ID
+and client secret as build-time values; do not commit them into source files.
+
+For a local Gradle build, add these entries to your user-level
+~/.gradle/gradle.properties:
+
+~~~properties
+ytOAuthClientId=YOUR_GOOGLE_OAUTH_CLIENT_ID
+ytOAuthClientSecret=YOUR_GOOGLE_OAUTH_CLIENT_SECRET
+~~~
+
+For GitHub Actions builds, add repository Actions secrets named
+YT_OAUTH_CLIENT_ID and YT_OAUTH_CLIENT_SECRET under
+**Settings → Secrets and variables → Actions**. The build workflows read
+those secrets automatically. Without these values, the app still builds, but
+the account screen explains that OAuth setup is required and cannot issue a
+working code.
+
+### Offline MP3 conversion
+
+Offline conversion processes audio files selected by the user from local
+storage or a document provider. The converted MP3 is stored inside the app's
+private storage and plays without a network connection.
+
+To keep conversion suitable for a Wear OS watch, the current importer limits
+source files to 64 MB and decoded PCM to 96 MB. Multichannel audio is downmixed
+to stereo; unsupported sample rates are resampled to 44.1 kHz. MP3 encoding
+uses 192 kbit/s.
 
 YouTube Music Premium downloads are protected and remain inside the official
-YouTube Music app. WearTube Music does not download, decrypt, rip, or bypass
-those protected streams. To listen to a YouTube Music Premium download offline,
-use the official YouTube Music app.
+YouTube Music app. Schnecke Music does not download, decrypt, rip, or bypass
+those protected streams, and does not convert YouTube Music catalogue streams
+to MP3. Only audio files the user is authorised to store locally can be
+imported.
 
 ## Releases
 
-WearTube Music APK builds are published on the repository's GitHub Releases
-page. Version 0.2.0 is a Wear OS debug APK intended for direct testing; it is
+Schnecke Music APK builds are published on this repository's GitHub Releases
+page. Version 0.3.0 is a Wear OS debug APK intended for direct testing; it is
 not a Play Store production-signed package.
 
 ## Install on Wear OS
 
 The APK can be installed over wireless debugging:
 
-```bash
+~~~sh
 adb connect <watch-ip>:<port>
-adb install WearTube-Music.apk
-```
+adb install Schnecke-Music.apk
+~~~
 
 On the watch, enable **Settings → Developer options → Wireless debugging** and
 use the IP address and port displayed there.
 
 ## Build
 
-The repository includes a GitHub Actions workflow for building a debug APK.
-Open the **Actions** tab, choose **Build WearTube Music APK**, and download the
-`WearTube-Music-debug-apk` artifact after the workflow completes.
+The repository includes GitHub Actions workflows for building a debug APK
+and publishing a pre-release. Open the **Actions** tab, choose
+**Build Schnecke Music APK**, and download the **Schnecke-Music-debug-apk**
+artifact after the workflow completes.
 
-The project uses Android Gradle Plugin 9.3.1, Gradle 9.5.0, JDK 17, and Android
-SDK Platform 37.1.
+The project uses Android Gradle Plugin 9.3.1, Kotlin Compose plugin 2.5.0,
+Gradle 9.5.0, JDK 17, and Android SDK Platform 37.1.
 
 For a local build with Android SDK components installed:
 
-```bash
+~~~sh
 gradle --no-daemon :app:assembleDebug
-```
+~~~
 
 The APK is written to:
 
-```
+~~~text
 app/build/outputs/apk/debug/app-debug.apk
-```
+~~~
 
 ## Technical notes
 
@@ -74,7 +111,7 @@ suggestions, and Music next-page data. The media player uses Media3/ExoPlayer
 and the existing stream resolver for online playback. YouTube Music's
 unofficial internal endpoints can change without notice.
 
-WearTube Music is an unofficial independent client. It is not affiliated with,
+Schnecke Music is an unofficial independent client. It is not affiliated with,
 endorsed by, or supported by YouTube or Google.
 
 ## Credits and license
@@ -83,4 +120,6 @@ This repository is a fork of [channelramble/WearTube](https://github.com/channel
 The existing Wear OS UI, playback service, and stream-handling foundation were
 adapted for a music-focused experience.
 
-MIT — see [LICENSE](LICENSE).
+MP3 conversion uses [KiteAudio / AudioKodec](https://github.com/yuroyami/KiteAudio),
+licensed under Apache 2.0 with BSD 3-Clause licensed components as noted by
+its project. The app project itself is MIT — see LICENSE.

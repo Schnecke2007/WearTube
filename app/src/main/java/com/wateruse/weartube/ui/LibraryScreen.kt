@@ -2,22 +2,23 @@ package com.wateruse.weartube.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
@@ -31,8 +32,12 @@ import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
 import androidx.wear.compose.material.ToggleChip
 import androidx.wear.compose.material.ToggleChipDefaults
+import com.wateruse.weartube.data.Playlist
+import com.wateruse.weartube.data.Channel
+import com.wateruse.weartube.data.Repo
 import com.wateruse.weartube.data.Settings
 import com.wateruse.weartube.data.Store
+import com.wateruse.weartube.data.TvAuth
 
 @Composable
 fun LibraryScreen(
@@ -47,7 +52,9 @@ fun LibraryScreen(
     ) {
         ScalingLazyColumn(
             state = state,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 28.dp, bottom = 28.dp, start = 8.dp, end = 8.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                top = 28.dp, bottom = 28.dp, start = 8.dp, end = 8.dp
+            ),
             autoCentering = null,
         ) {
             item { SectionHeader("Library") }
@@ -87,12 +94,11 @@ fun LibraryScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-
             item {
                 Chip(
                     onClick = { onOpenSection("offline") },
-                    label = { Text("Offline music") },
-                    secondaryLabel = { Text("Music stored on this watch") },
+                    label = { Text("Offline MP3 music") },
+                    secondaryLabel = { Text("MP3 files stored on this watch") },
                     icon = { Icon(Icons.Filled.PlaylistPlay, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors(),
                     modifier = Modifier.fillMaxWidth(),
@@ -101,15 +107,19 @@ fun LibraryScreen(
 
             item { SectionHeader("Settings") }
             item {
-                var height by remember { mutableStateOf(Settings.preferredHeight) }
+                var height by remember { mutableIntStateOf(Settings.preferredHeight) }
                 Chip(
                     onClick = {
                         height = when (height) {
-                            0 -> 144; 144 -> 240; 240 -> 360; 360 -> 480; else -> 0
+                            0 -> 144
+                            144 -> 240
+                            240 -> 360
+                            360 -> 480
+                            else -> 0
                         }
                         Settings.preferredHeight = height
                     },
-                    label = { Text("Quality: ${if (height == 0) "Auto" else "${height}p"}") },
+                    label = { Text("Quality: " + if (height == 0) "Auto" else height.toString() + "p") },
                     icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors(),
                     modifier = Modifier.fillMaxWidth(),
@@ -157,9 +167,30 @@ fun LibrarySectionScreen(
     onOpenPlaylist: (String) -> Unit,
 ) {
     val state = rememberScalingLazyListState(initialCenterItemIndex = 0)
-    var refresh by remember { mutableStateOf(0) }
-    var accountChannels by remember { mutableStateOf<List<com.wateruse.weartube.data.Channel>>(emptyList()) }
-    var accountPlaylists by remember { mutableStateOf<List<com.wateruse.weartube.data.Playlist>>(emptyList()) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var accountChannels by remember { mutableStateOf<List<Channel>>(emptyList()) }
+    var accountPlaylists by remember { mutableStateOf<List<Playlist>>(emptyList()) }
+    var accountLoading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(section, refresh) {
+        if (section == "subs" || section == "playlists") {
+            if (TvAuth.isSignedIn) {
+                accountLoading = true
+                try {
+                    if (section == "subs") {
+                        accountChannels = Repo.accountChannels(forceRefresh = refresh > 0)
+                    } else {
+                        accountPlaylists = Repo.accountPlaylists(forceRefresh = refresh > 0)
+                    }
+                } finally {
+                    accountLoading = false
+                }
+            } else {
+                accountChannels = emptyList()
+                accountPlaylists = emptyList()
+            }
+        }
+    }
 
     Scaffold(
         timeText = { TimeText() },
@@ -167,7 +198,9 @@ fun LibrarySectionScreen(
     ) {
         ScalingLazyColumn(
             state = state,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 28.dp, bottom = 28.dp, start = 8.dp, end = 8.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                top = 28.dp, bottom = 28.dp, start = 8.dp, end = 8.dp
+            ),
             autoCentering = null,
         ) {
             when (section) {
@@ -175,16 +208,16 @@ fun LibrarySectionScreen(
                     item { SectionHeader("Watch Later") }
                     val list = Store.watchLater()
                     if (list.isEmpty()) item { EmptyNote("Videos you save appear here.") }
-                    items(list, key = { it.id }) { v ->
-                        VideoCard(v) { NavCache.put(v); onOpenVideo(v.id) }
+                    items(list, key = { it.id }) { video ->
+                        VideoCard(video) { NavCache.put(video); onOpenVideo(video.id) }
                     }
                 }
                 "history" -> {
                     item { SectionHeader("History") }
                     val list = Store.history()
                     if (list.isEmpty()) item { EmptyNote("Watched videos appear here.") }
-                    items(list, key = { it.id }) { v ->
-                        VideoCard(v) { NavCache.put(v); onOpenVideo(v.id) }
+                    items(list, key = { it.id }) { video ->
+                        VideoCard(video) { NavCache.put(video); onOpenVideo(video.id) }
                     }
                     if (list.isNotEmpty()) {
                         item {
@@ -202,29 +235,72 @@ fun LibrarySectionScreen(
                     }
                 }
                 "subs" -> {
-                    item { SectionHeader("Subscriptions") }
-                    val list = Store.subscriptions()
-                    if (list.isEmpty()) item { EmptyNote("Subscribe to channels from their pages.") }
-                    items(list, key = { it.id }) { ch ->
-                        ChannelRow(ch) { onOpenChannel(ch.id) }
+                    item { SectionHeader("YouTube account") }
+                    if (!TvAuth.isSignedIn) {
+                        item { EmptyNote("Sign in with a TV code from the home screen to view your YouTube subscriptions.") }
+                    } else if (accountLoading) {
+                        item { EmptyNote("Loading your YouTube subscriptions…") }
+                    } else if (accountChannels.isEmpty()) {
+                        item { EmptyNote("No subscriptions returned. Check the linked account or refresh.") }
+                    } else {
+                        items(accountChannels, key = { "account-" + it.id }) { channel ->
+                            ChannelRow(channel) { onOpenChannel(channel.id) }
+                        }
+                    }
+
+                    item {
+                        Chip(
+                            onClick = { refresh++ },
+                            label = { Text("Refresh subscriptions") },
+                            icon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
+                            colors = ChipDefaults.secondaryChipColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    item { SectionHeader("Saved on this watch") }
+                    val local = Store.subscriptions()
+                    if (local.isEmpty()) item { EmptyNote("Channels saved locally appear here.") }
+                    items(local, key = { "local-" + it.id }) { channel ->
+                        ChannelRow(channel) { onOpenChannel(channel.id) }
                     }
                 }
                 "playlists" -> {
-                    item { SectionHeader("Playlists") }
-                    val list = Store.savedPlaylists()
-                    if (list.isEmpty()) item { EmptyNote("Save playlists from their pages.") }
-                    items(list, key = { it.id }) { p ->
-                        PlaylistCard(p) { onOpenPlaylist(p.id) }
+                    item { SectionHeader("YouTube account playlists") }
+                    if (!TvAuth.isSignedIn) {
+                        item { EmptyNote("Sign in with a TV code from the home screen to view your YouTube playlists.") }
+                    } else if (accountLoading) {
+                        item { EmptyNote("Loading your YouTube playlists…") }
+                    } else if (accountPlaylists.isEmpty()) {
+                        item { EmptyNote("No account playlists returned. Check the linked account or refresh.") }
+                    } else {
+                        items(accountPlaylists, key = { "account-" + it.id }) { playlist ->
+                            PlaylistCard(playlist) { onOpenPlaylist(playlist.id) }
+                        }
+                    }
+
+                    item {
+                        Chip(
+                            onClick = { refresh++ },
+                            label = { Text("Refresh playlists") },
+                            icon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
+                            colors = ChipDefaults.secondaryChipColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    item { SectionHeader("Saved on this watch") }
+                    val local = Store.savedPlaylists()
+                    if (local.isEmpty()) item { EmptyNote("Playlists saved locally appear here.") }
+                    items(local, key = { "local-" + it.id }) { playlist ->
+                        PlaylistCard(playlist) { onOpenPlaylist(playlist.id) }
                     }
                 }
                 else -> {
-                    // unknown section (bad deep link) — never leave a blank screen
                     item { SectionHeader("Library") }
                     item { EmptyNote("Nothing here.") }
                 }
             }
-            // keyed read so "Clear history" refreshes the list
-            if (refresh < 0) item { Text("") }
         }
     }
 }

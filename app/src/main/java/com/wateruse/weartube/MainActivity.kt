@@ -14,6 +14,7 @@ import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.wateruse.weartube.data.Settings
 import com.wateruse.weartube.data.Store
 import com.wateruse.weartube.data.OfflineLibrary
+import com.wateruse.weartube.data.TvAuth
 import com.wateruse.weartube.player.PlayerScreen
 import com.wateruse.weartube.ui.ChannelScreen
 import com.wateruse.weartube.ui.CommentsScreen
@@ -26,6 +27,7 @@ import com.wateruse.weartube.ui.LibrarySectionScreen
 import com.wateruse.weartube.ui.PlaylistScreen
 import com.wateruse.weartube.ui.ResultsScreen
 import com.wateruse.weartube.ui.SearchScreen
+import com.wateruse.weartube.ui.TvSignInScreen
 import com.wateruse.weartube.ui.WearTubeTheme
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -34,7 +36,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(newIntent: android.content.Intent) {
         super.onNewIntent(newIntent)
-        // keep the activity's stored intent free of one-shot debug extras
         newIntent.removeExtra("open_video")
         newIntent.removeExtra("open_playlist")
         newIntent.removeExtra("open_channel")
@@ -47,21 +48,15 @@ class MainActivity : ComponentActivity() {
         Store.init(applicationContext)
         OfflineLibrary.init(applicationContext)
         Settings.init(applicationContext)
-        // Media3 needs to post a media notification to hold the foreground service
-        // that keeps audio alive in the background.
+        TvAuth.init(applicationContext)
+
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         }
-        // Debug hooks: adb shell am start ... --es open_video <id> / open_playlist /
-        // open_channel / open_tab.
-        //
-        // These MUST be consumed. Android hands the activity the same launch intent
-        // again every time the task is resumed or the activity is recreated, so a
-        // leftover extra kept re-opening the last test video ("Me at the zoo") during
-        // ordinary use, looking like a random autoplay bug.
+
         val debugVideo = intent?.getStringExtra("open_video")
         val debugPlaylist = intent?.getStringExtra("open_playlist")
         val debugChannel = intent?.getStringExtra("open_channel")
@@ -93,113 +88,111 @@ private fun WearTubeNav(
     val nav: NavHostController = rememberSwipeDismissableNavController()
 
     androidx.compose.runtime.LaunchedEffect(debugVideo, debugPlaylist, debugChannel, debugTab) {
-        // navigate() throws IllegalArgumentException on a route the graph doesn't match,
-        // which would be a hard crash — debug hooks take arbitrary strings, so guard them.
         runCatching {
             if (!debugVideo.isNullOrEmpty()) nav.navigate("video/$debugVideo")
             if (!debugPlaylist.isNullOrEmpty()) nav.navigate("playlist/$debugPlaylist")
             if (!debugChannel.isNullOrEmpty()) nav.navigate("channel/$debugChannel")
             if (!debugTab.isNullOrEmpty()) nav.navigate(debugTab)
-        }.onFailure { android.util.Log.w("WearTube", "debug nav failed: ${it.message}") }
+        }.onFailure { android.util.Log.w("SchneckeMusic", "debug navigation failed: " + it.message) }
     }
 
     fun openVideo(id: String) = nav.navigate("video/$id")
     fun openChannel(id: String) = nav.navigate("channel/$id")
     fun openPlaylist(id: String) = nav.navigate("playlist/$id")
-    fun openSearchResults(q: String) {
-        // a blank query yields route "results/" which matches nothing -> crash
-        if (q.isBlank()) return
-        nav.navigate("results/${enc(q)}")
+    fun openSearchResults(query: String) {
+        if (query.isBlank()) return
+        nav.navigate("results/" + enc(query))
     }
 
-    // The mini player overlays every destination except the player itself, so
-    // backing out of a video always leaves a visible, tappable pause control.
-    // navigation-compose isn't a dependency (this app uses wear navigation), so
-    // observe the back stack through the runtime flow instead.
     val backStackEntry by nav.currentBackStackEntryFlow
         .collectAsState(initial = nav.currentBackStackEntry)
     val onPlayerScreen = backStackEntry?.destination?.route?.startsWith("video/") == true
 
     androidx.compose.foundation.layout.Box(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
-    SwipeDismissableNavHost(navController = nav, startDestination = "home") {
-        composable("home") {
-            HomeScreen(
-                onOpenVideo = ::openVideo,
-                onOpenSearch = { nav.navigate("search") },
-                onOpenLibrary = { nav.navigate("library") },
-                onOpenNowPlaying = {
-                    com.wateruse.weartube.player.PlayerController.nowPlaying.value?.let {
-                        if (it.id.startsWith("local:")) nav.navigate("offline") else openVideo(it.id)
-                    }
-                },
-                onOpenOffline = { nav.navigate("offline") },
-            )
+        SwipeDismissableNavHost(navController = nav, startDestination = "home") {
+            composable("home") {
+                HomeScreen(
+                    onOpenVideo = ::openVideo,
+                    onOpenSearch = { nav.navigate("search") },
+                    onOpenLibrary = { nav.navigate("library") },
+                    onOpenNowPlaying = {
+                        com.wateruse.weartube.player.PlayerController.nowPlaying.value?.let {
+                            if (it.id.startsWith("local:")) nav.navigate("offline") else openVideo(it.id)
+                        }
+                    },
+                    onOpenOffline = { nav.navigate("offline") },
+                    onOpenAccount = { nav.navigate("signin") },
+                )
+            }
+            composable("signin") {
+                TvSignInScreen(onSignedIn = { nav.popBackStack() })
+            }
+            composable("offline") {
+                OfflineScreen()
+            }
+            composable("search") {
+                SearchScreen(onSearch = ::openSearchResults)
+            }
+            composable("results/{query}") { entry ->
+                val query = dec(entry.arguments?.getString("query").orEmpty())
+                ResultsScreen(
+                    query = query,
+                    onOpenVideo = ::openVideo,
+                    onOpenChannel = ::openChannel,
+                    onOpenPlaylist = ::openPlaylist,
+                    onSearch = ::openSearchResults,
+                )
+            }
+            composable("video/{id}") { entry ->
+                val id = entry.arguments?.getString("id").orEmpty()
+                PlayerScreen(videoId = id, onOpenDetails = { nav.navigate("details/$it") })
+            }
+            composable("details/{id}") { entry ->
+                val id = entry.arguments?.getString("id").orEmpty()
+                DetailsScreen(
+                    videoId = id,
+                    onOpenVideo = { videoId ->
+                        nav.popBackStack("video/{id}", inclusive = true)
+                        openVideo(videoId)
+                    },
+                    onOpenChannel = ::openChannel,
+                    onOpenComments = { nav.navigate("comments/$it") },
+                )
+            }
+            composable("comments/{id}") { entry ->
+                CommentsScreen(videoId = entry.arguments?.getString("id").orEmpty())
+            }
+            composable("channel/{id}") { entry ->
+                ChannelScreen(
+                    channelId = entry.arguments?.getString("id").orEmpty(),
+                    onOpenVideo = ::openVideo,
+                )
+            }
+            composable("playlist/{id}") { entry ->
+                PlaylistScreen(
+                    playlistId = entry.arguments?.getString("id").orEmpty(),
+                    onOpenVideo = ::openVideo,
+                )
+            }
+            composable("library") {
+                LibraryScreen(
+                    onOpenVideo = ::openVideo,
+                    onOpenChannel = ::openChannel,
+                    onOpenSection = {
+                        if (it == "offline") nav.navigate("offline") else nav.navigate("library/$it")
+                    },
+                )
+            }
+            composable("library/{section}") { entry ->
+                LibrarySectionScreen(
+                    section = entry.arguments?.getString("section").orEmpty(),
+                    onOpenVideo = ::openVideo,
+                    onOpenChannel = ::openChannel,
+                    onOpenPlaylist = ::openPlaylist,
+                )
+            }
         }
-        composable("offline") {
-            OfflineScreen()
-        }
-        composable("search") {
-            SearchScreen(onSearch = ::openSearchResults)
-        }
-        composable("results/{query}") { entry ->
-            val q = dec(entry.arguments?.getString("query").orEmpty())
-            ResultsScreen(
-                query = q,
-                onOpenVideo = ::openVideo,
-                onOpenChannel = ::openChannel,
-                onOpenPlaylist = ::openPlaylist,
-                onSearch = ::openSearchResults,
-            )
-        }
-        composable("video/{id}") { entry ->
-            val id = entry.arguments?.getString("id").orEmpty()
-            PlayerScreen(videoId = id, onOpenDetails = { nav.navigate("details/$it") })
-        }
-        composable("details/{id}") { entry ->
-            val id = entry.arguments?.getString("id").orEmpty()
-            DetailsScreen(
-                videoId = id,
-                onOpenVideo = { vid ->
-                    nav.popBackStack("video/{id}", inclusive = true)
-                    openVideo(vid)
-                },
-                onOpenChannel = ::openChannel,
-                onOpenComments = { nav.navigate("comments/$it") },
-            )
-        }
-        composable("comments/{id}") { entry ->
-            CommentsScreen(videoId = entry.arguments?.getString("id").orEmpty())
-        }
-        composable("channel/{id}") { entry ->
-            ChannelScreen(
-                channelId = entry.arguments?.getString("id").orEmpty(),
-                onOpenVideo = ::openVideo,
-            )
-        }
-        composable("playlist/{id}") { entry ->
-            PlaylistScreen(
-                playlistId = entry.arguments?.getString("id").orEmpty(),
-                onOpenVideo = ::openVideo,
-            )
-        }
-        composable("library") {
-            LibraryScreen(
-                onOpenVideo = ::openVideo,
-                onOpenChannel = ::openChannel,
-                onOpenSection = {
-                    if (it == "offline") nav.navigate("offline") else nav.navigate("library/$it")
-                },
-            )
-        }
-        composable("library/{section}") { entry ->
-            LibrarySectionScreen(
-                section = entry.arguments?.getString("section").orEmpty(),
-                onOpenVideo = ::openVideo,
-                onOpenChannel = ::openChannel,
-                onOpenPlaylist = ::openPlaylist,
-            )
-        }
-    }
+
         if (!onPlayerScreen) {
             MiniPlayer(onOpen = { id ->
                 if (id.startsWith("local:")) nav.navigate("offline") else nav.navigate("video/$id")

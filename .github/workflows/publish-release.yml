@@ -1,4 +1,4 @@
-name: Publish WearTube Music release APK
+name: Publish Schnecke Music release APK
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: weartube-music-release-${{ github.ref }}
+  group: schnecke-music-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -43,6 +43,9 @@ jobs:
         run: sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
 
       - name: Build installable Wear OS APK
+        env:
+          YT_OAUTH_CLIENT_ID: ${{ secrets.YT_OAUTH_CLIENT_ID }}
+          YT_OAUTH_CLIENT_SECRET: ${{ secrets.YT_OAUTH_CLIENT_SECRET }}
         run: gradle --no-daemon :app:assembleDebug
 
       - name: Prepare release asset
@@ -51,7 +54,7 @@ jobs:
         run: |
           VERSION_NAME="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
           test -n "$VERSION_NAME"
-          APK="WearTube-Music-${VERSION_NAME}-debug.apk"
+          APK="Schnecke-Music-${VERSION_NAME}-debug.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$APK"
           echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "path=$APK" >> "$GITHUB_OUTPUT"
@@ -64,18 +67,18 @@ jobs:
         shell: bash
         run: |
           TAG="v${VERSION_NAME}"
-          TITLE="WearTube Music ${VERSION_NAME}"
+          TITLE="Schnecke Music ${VERSION_NAME}"
           NOTES="$(cat <<'EOF'
-          WearTube Music for Wear OS.
+          Schnecke Music for Wear OS.
 
           Included:
-          - YouTube Music catalogue and song search through the WEB_REMIX client.
-          - Audio-first playback with Media3.
-          - Local offline library for audio files imported by the user into the watch's private app storage.
+          - YouTube Music catalogue, search and audio playback.
+          - Google device-code sign-in (requires a configured Google OAuth client of type TVs and Limited Input devices).
+          - Local offline conversion of user-selected audio files to MP3, saved in private app storage.
 
           Offline limitation:
-          - This app does not download, decrypt, rip, or bypass YouTube Music Premium downloads.
-          - Premium downloads remain inside the official YouTube Music app.
+          - Only local audio files the user is authorised to store can be converted.
+          - YouTube Music Premium downloads and catalogue streams are not extracted, decrypted, ripped or converted.
 
           This is a debug APK for direct Wear OS testing. It is not a Play Store production-signed package. The app is an unofficial independent client and is not affiliated with YouTube or Google.
           EOF

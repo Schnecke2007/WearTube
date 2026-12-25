@@ -2,35 +2,41 @@ package com.wateruse.weartube.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Base64
 import android.util.Log
-import okhttp3.MediaType.Companion.toMediaType
+import com.wateruse.weartube.BuildConfig
+import okhttp3.FormBody
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 
 /**
- * YouTube TV "device code" sign-in — the living-room flow.
+ * Google OAuth 2.0 device authorization for Wear OS.
  *
- * The user enters a short code at google.com/device in their own browser; this app
- * never sees a password. The resulting token authenticates the INTERNAL youtubei
- * API as the user, which is the only place the personalized home feed
- * (FEwhat_to_watch) exists — the public Data API has no recommendations endpoint.
+ * The user enters the short code in a browser at the verification URL. The
+ * watch never collects a Google password. Tokens are used for read-only
+ * YouTube Data API access; public catalogue playback remains independent.
  *
- * Requests made with this token must present the TVHTML5 client context, matching
- * the client the token was minted for (same fingerprint-coherence rule that governs
- * the player clients).
- *
- * Playback still resolves anonymously via StreamResolver — the token is for feeds only.
+ * Configure an OAuth client of type "TVs and Limited Input devices" through
+ * YT_OAUTH_CLIENT_ID and YT_OAUTH_CLIENT_SECRET at build time.
  */
 object TvAuth {
+    private const val DEVICE_CODE_URL = "https://oauth2.googleapis.com/device/code"
+    private const val TOKEN_URL = "https://oauth2.googleapis.com/token"
+    private const val SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
+    private const val DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
+    private const val KEY_ALIAS = "schnecke.music.google.refresh.v1"
 
-    private const val CLIENT_ID = "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com"
-    private const val CLIENT_SECRET = "SboVhoG9s0rNafixCSGGKXAT"
-    private const val SCOPE = "https://www.googleapis.com/auth/youtube"
-    private const val GRANT_DEVICE = "http://oauth.net/grant_type/device/1.0"
-
-    private val JSON = "application/json".toMediaType()
+    private val clientId: String get() = BuildConfig.GOOGLE_OAUTH_CLIENT_ID.trim()
+    private val clientSecret: String get() = BuildConfig.GOOGLE_OAUTH_CLIENT_SECRET.trim()
 
     private lateinit var prefs: SharedPreferences
 
@@ -38,116 +44,225 @@ object TvAuth {
     var accessToken: String? = null
         private set
 
+    @Volatile
+    var pollIntervalSec: Int = 5
+        private set
+
     private var expiresAtMs: Long = 0
 
+    val configurationMessage: String
+        get() = "This build has no Google TV OAuth client. Configure YT_OAUTH_CLIENT_ID and YT_OAUTH_CLIENT_SECRET, then rebuild the APK."
+
+    val credentialsConfigured: Boolean
+        get() = clientId.isNotBlank() && clientSecret.isNotBlank()
+
     fun init(context: Context) {
-        prefs = context.getSharedPreferences("weartube_tv_auth", Context.MODE_PRIVATE)
-        expiresAtMs = prefs.getLong("expires_at", 0)
-        accessToken = prefs.getString("access", null)?.takeIf { expiresAtMs > System.currentTimeMillis() }
+        prefs = context.getSharedPreferences("schnecke_music_tv_auth", Context.MODE_PRIVATE)
+        // Keep short-lived access tokens in memory only. The refresh token is
+        // encrypted with an Android Keystore AES-GCM key before it is persisted.
+        accessToken = null
+        expiresAtMs = 0
     }
 
-    val refreshToken: String? get() = prefs.getString("refresh", null)
+    private fun ensureInitialized() {
+        check(::prefs.isInitialized) { "Google account storage has not been initialized." }
+    }
 
-    val isSignedIn: Boolean get() = refreshToken != null
+    private fun encryptionKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore")
+        keyStore.load(null)
+        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
 
-    data class DeviceCode(val deviceCode: String, val userCode: String, val url: String, val intervalSec: Int)
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build(),
+        )
+        return generator.generateKey()
+    }
 
-    private fun post(url: String, body: JSONObject): JSONObject {
-        val req = Request.Builder()
-            .url(url)
-            .post(body.toString().toRequestBody(JSON))
-            .header("Content-Type", "application/json")
-            .build()
-        Net.client.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
-            if (text.isEmpty()) throw IOException("empty response ${resp.code}")
-            return JSONObject(text)
+    private fun encryptRefreshToken(value: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, encryptionKey())
+        val encrypted = cipher.doFinal(value.toByteArray(StandardCharsets.UTF_8))
+        val combined = cipher.iv + encrypted
+        return Base64.encodeToString(combined, Base64.NO_WRAP)
+    }
+
+    private fun decryptRefreshToken(value: String): String? {
+        return try {
+            val combined = Base64.decode(value, Base64.NO_WRAP)
+            if (combined.size <= 12) return null
+            val iv = combined.copyOfRange(0, 12)
+            val encrypted = combined.copyOfRange(12, combined.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, encryptionKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(encrypted), StandardCharsets.UTF_8)
+        } catch (error: Exception) {
+            Log.w("SchneckeAuth", "Could not decrypt saved Google token: " + error.message)
+            null
         }
     }
 
-    /** Step 1: ask Google for a code the user types at google.com/device. */
+    val refreshToken: String?
+        get() {
+            ensureInitialized()
+            val encrypted = prefs.getString("refresh_enc", null) ?: return null
+            return decryptRefreshToken(encrypted)
+        }
+
+    val isSignedIn: Boolean
+        get() = refreshToken != null
+
+    data class DeviceCode(
+        val deviceCode: String,
+        val userCode: String,
+        val url: String,
+        val intervalSec: Int,
+        val expiresInSec: Int,
+    )
+
+    private fun postForm(url: String, form: FormBody.Builder): JSONObject {
+        val request = Request.Builder()
+            .url(url)
+            .post(form.build())
+            .header("Accept", "application/json")
+            .build()
+
+        Net.client.newCall(request).execute().use { response ->
+            val responseText = response.body?.string().orEmpty()
+            if (responseText.isBlank()) {
+                throw IOException("Google OAuth returned an empty response (HTTP " + response.code + ").")
+            }
+            val json = try {
+                JSONObject(responseText)
+            } catch (_: Exception) {
+                throw IOException("Google OAuth returned an unreadable response (HTTP " + response.code + ").")
+            }
+            if (!response.isSuccessful && json.optString("error").isBlank()) {
+                throw IOException("Google OAuth HTTP " + response.code)
+            }
+            return json
+        }
+    }
+
+    /** Request a short-lived user code from Google's documented device endpoint. */
     fun requestDeviceCode(): DeviceCode {
-        val resp = post(
-            "https://www.youtube.com/o/oauth2/device/code",
-            JSONObject()
-                .put("client_id", CLIENT_ID)
-                .put("scope", SCOPE)
-                .put("device_id", java.util.UUID.randomUUID().toString().replace("-", ""))
-                .put("device_model", "ytlr::")
+        ensureInitialized()
+        if (!credentialsConfigured) throw IOException(configurationMessage)
+
+        val response = postForm(
+            DEVICE_CODE_URL,
+            FormBody.Builder()
+                .add("client_id", clientId)
+                .add("scope", SCOPE),
         )
-        val code = resp.optString("device_code")
-        if (code.isEmpty()) throw IOException("no device code: ${resp.optString("error")}")
+        val deviceCode = response.optString("device_code")
+        if (deviceCode.isBlank()) {
+            val detail = response.optString("error_description").ifBlank { response.optString("error") }
+            throw IOException("Could not request a Google sign-in code: " + detail)
+        }
+
+        pollIntervalSec = response.optInt("interval", 5).coerceAtLeast(5)
         return DeviceCode(
-            deviceCode = code,
-            userCode = resp.optString("user_code"),
-            url = resp.optString("verification_url").ifEmpty { "google.com/device" },
-            intervalSec = resp.optInt("interval", 5),
+            deviceCode = deviceCode,
+            userCode = response.optString("user_code"),
+            url = response.optString("verification_url").ifBlank { "https://www.google.com/device" },
+            intervalSec = pollIntervalSec,
+            expiresInSec = response.optInt("expires_in", 1800).coerceAtLeast(60),
         )
     }
 
-    /**
-     * Step 2: one poll attempt. Returns true once authorized; false while the user
-     * has not finished yet. Throws when the code is denied or expired.
-     */
+    /** Poll once; false means approval is still pending. */
     fun pollOnce(deviceCode: String): Boolean {
-        val resp = post(
-            "https://www.youtube.com/o/oauth2/token",
-            JSONObject()
-                .put("client_id", CLIENT_ID)
-                .put("client_secret", CLIENT_SECRET)
-                .put("code", deviceCode)
-                .put("grant_type", GRANT_DEVICE)
-        )
-        val access = resp.optString("access_token")
-        if (access.isNotEmpty()) {
-            store(access, resp.optString("refresh_token"), resp.optInt("expires_in", 3600))
+        ensureInitialized()
+        val form = FormBody.Builder()
+            .add("client_id", clientId)
+            .add("device_code", deviceCode)
+            .add("grant_type", DEVICE_GRANT)
+
+        if (clientSecret.isNotBlank()) form.add("client_secret", clientSecret)
+
+        val response = postForm(TOKEN_URL, form)
+        val access = response.optString("access_token")
+        if (access.isNotBlank()) {
+            store(
+                access = access,
+                refresh = response.optString("refresh_token").takeIf { it.isNotBlank() },
+                expiresInSec = response.optInt("expires_in", 3600),
+            )
             return true
         }
-        when (val err = resp.optString("error")) {
-            "authorization_pending", "slow_down" -> return false
-            "" -> return false
-            else -> throw IOException(err)
+
+        when (val error = response.optString("error")) {
+            "authorization_pending", "" -> return false
+            "slow_down" -> {
+                pollIntervalSec = (pollIntervalSec + 5).coerceAtMost(60)
+                return false
+            }
+            else -> {
+                val detail = response.optString("error_description").ifBlank { error }
+                throw IOException(detail.ifBlank { "Google sign-in failed." })
+            }
         }
     }
 
     private fun store(access: String, refresh: String?, expiresInSec: Int) {
         accessToken = access
-        expiresAtMs = System.currentTimeMillis() + (expiresInSec - 60) * 1000L
-        prefs.edit().apply {
-            putString("access", access)
-            putLong("expires_at", expiresAtMs)
-            if (!refresh.isNullOrEmpty()) putString("refresh", refresh)
-        }.apply()
+        expiresAtMs = System.currentTimeMillis() +
+            (expiresInSec.coerceAtLeast(120) - 60) * 1000L
+        val editor = prefs.edit()
+        if (!refresh.isNullOrBlank()) {
+            editor.putString("refresh_enc", encryptRefreshToken(refresh))
+        }
+        // Access tokens are deliberately not persisted.
+        editor.remove("access").remove("expires_at").apply()
     }
 
-    /** Mint a fresh access token from the stored refresh token. Blocking; IO thread. */
+    /** Refresh the account token when needed. Call from an IO dispatcher. */
     fun refreshIfNeeded(): String? {
+        ensureInitialized()
         if (accessToken != null && expiresAtMs > System.currentTimeMillis()) return accessToken
         val refresh = refreshToken ?: return null
+        if (!credentialsConfigured) return null
+
         return try {
-            val resp = post(
-                "https://www.youtube.com/o/oauth2/token",
-                JSONObject()
-                    .put("client_id", CLIENT_ID)
-                    .put("client_secret", CLIENT_SECRET)
-                    .put("refresh_token", refresh)
-                    .put("grant_type", "refresh_token")
-            )
-            val access = resp.optString("access_token")
-            if (access.isEmpty()) {
-                Log.w("WTAuth", "refresh failed: ${resp.optString("error")}")
+            val form = FormBody.Builder()
+                .add("client_id", clientId)
+                .add("refresh_token", refresh)
+                .add("grant_type", "refresh_token")
+            if (clientSecret.isNotBlank()) form.add("client_secret", clientSecret)
+
+            val response = postForm(TOKEN_URL, form)
+            val access = response.optString("access_token")
+            if (access.isBlank()) {
+                Log.w("SchneckeAuth", "Google token refresh failed: " + response.optString("error"))
                 null
             } else {
-                store(access, null, resp.optInt("expires_in", 3600))
+                store(access, null, response.optInt("expires_in", 3600))
                 access
             }
-        } catch (e: Exception) {
-            Log.w("WTAuth", "refresh error: ${e.message}")
+        } catch (error: Exception) {
+            Log.w("SchneckeAuth", "Google token refresh error: " + error.message)
             null
         }
     }
 
+    /** Force the next API request to refresh the short-lived access token. */
+    fun invalidateAccessToken() {
+        accessToken = null
+        expiresAtMs = 0
+    }
+
     fun signOut() {
+        ensureInitialized()
         accessToken = null
         expiresAtMs = 0
         prefs.edit().clear().apply()
