@@ -1,68 +1,80 @@
-# WearTube
+# WearTube Music
 
-A standalone YouTube client for Wear OS. Runs entirely on the watch — no phone
-app, no companion, no bridge.
+An independent music player for Wear OS, built from the WearTube project. It
+runs directly on the watch and does not require a companion phone app.
 
-Built for Galaxy Watch Ultra / Ultra 2, and sized to work on any round or square
-Wear OS display.
+Designed for round and square Wear OS displays, including Galaxy Watch devices.
 
 ## Features
 
-- **Your real feed** — sign in with a TV-style device code (you type a short code
-  on your phone; the watch never sees your password) and Home shows your actual
-  YouTube recommendations and subscriptions. Signed out, it builds a feed from
-  channels you follow locally.
-- **Search** with the watch keyboard or voice, plus suggestions
-- **Channels** — browse uploads, subscribe/unsubscribe (syncs to your account)
-- **Playlists** — your account's playlists, plus Play All queueing
-- **Player** — quality picker (144p–480p), speed control, ±10s, tap-to-seek,
-  rotating bezel for volume, audio-only mode
-- **Background audio** — keeps playing when you leave the app, with a chip on the
-  watch face and full system media controls
-- **Mini player** — persistent play/pause pill on every screen
-- **Comments**, autoplay-next, Watch Later, history and resume positions
+- **YouTube Music catalogue** — searches songs through the YouTube Music
+  WEB_REMIX client and uses the Music home surface.
+- **Song search** — watch keyboard or voice input, Music search suggestions,
+  and song-focused result parsing.
+- **Music playback** — background audio through Media3, system media controls,
+  watch-face media chip, audio-first playback, and a persistent mini player.
+- **Local offline library** — import audio files from the watch into WearTube
+  Music's private app storage and play them without an internet connection.
+- **Personal library** — local watch-later list, listening history, playlists,
+  and playback-position tracking where supported by the source.
 
-## Install
+### Offline mode limitations
 
-Wear OS doesn't have a sideload UI, so install over adb:
+Offline mode is for audio files that you own or are otherwise authorised to
+store locally. Imported files are copied into the app's private storage.
+
+YouTube Music Premium downloads are protected and remain inside the official
+YouTube Music app. WearTube Music does not download, decrypt, rip, or bypass
+those protected streams. To listen to a YouTube Music Premium download offline,
+use the official YouTube Music app.
+
+## Install on Wear OS
+
+The APK can be installed over wireless debugging:
 
 ```bash
 adb connect <watch-ip>:<port>
-adb install WearTube.apk
+adb install WearTube-Music.apk
 ```
 
-Enable **Settings → Developer options → Wireless debugging** on the watch first
-and read the IP/port from that screen. The port changes whenever the watch
-sleeps.
+On the watch, enable **Settings → Developer options → Wireless debugging** and
+use the IP address and port displayed there.
 
-## Building
+## Build
+
+The repository includes a GitHub Actions workflow for building a debug APK.
+Open the **Actions** tab, choose **Build WearTube Music APK**, and download the
+`WearTube-Music-debug-apk` artifact after the workflow completes.
+
+The project uses Android Gradle Plugin 9.3.1, Gradle 9.5.0, JDK 17, and Android
+SDK Platform 37.
+
+For a local build with Android SDK components installed:
 
 ```bash
-gradle assembleRelease
+gradle --no-daemon :app:assembleDebug
 ```
 
-Requires the Android command-line tools with `platforms;android-37.1`. A signing
-keystore is generated automatically on first release build and is never
-committed — back it up if you intend to publish updates.
+The APK is written to:
 
-## How it works
+```
+app/build/outputs/apk/debug/app-debug.apk
+```
 
-WearTube talks to YouTube's InnerTube endpoints directly and plays streams with
-Media3/ExoPlayer. Two details do most of the heavy lifting:
+## Technical notes
 
-- **Pinned player client.** Current client versions return SABR responses with no
-  stream URLs at all. The app pins known-good versions and falls back across
-  several clients.
-- **Per-URL byte budgets.** A googlevideo URL serves roughly 0.5–2MB in total and
-  then refuses everything, regardless of how small each range is. The app tracks
-  a budget per URL, prefetches a replacement before it runs out, and swaps
-  transparently underneath ExoPlayer, so a refusal never reaches the decoder.
+The app uses the YouTube Music WEB_REMIX client for catalogue, search, browse,
+suggestions, and Music next-page data. The media player uses Media3/ExoPlayer
+and the existing stream resolver for online playback. YouTube Music's
+unofficial internal endpoints can change without notice.
 
-## Notes
+WearTube Music is an unofficial independent client. It is not affiliated with,
+endorsed by, or supported by YouTube or Google.
 
-This is an unofficial client and is not affiliated with, endorsed by, or
-supported by YouTube or Google. It is provided for personal use.
+## Credits and license
 
-## License
+This repository is a fork of [channelramble/WearTube](https://github.com/channelramble/WearTube).
+The existing Wear OS UI, playback service, and stream-handling foundation were
+adapted for a music-focused experience.
 
 MIT — see [LICENSE](LICENSE).
