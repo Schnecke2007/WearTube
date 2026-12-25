@@ -1,9 +1,5 @@
 package com.wateruse.weartube.ui
 
-import android.accounts.AccountManager
-import android.app.Activity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
@@ -14,15 +10,12 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
@@ -38,37 +31,16 @@ import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
 import androidx.wear.compose.material.ToggleChip
 import androidx.wear.compose.material.ToggleChipDefaults
-import com.wateruse.weartube.data.Auth
 import com.wateruse.weartube.data.Settings
 import com.wateruse.weartube.data.Store
-import com.wateruse.weartube.data.TvAuth
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun LibraryScreen(
     onOpenVideo: (String) -> Unit,
     onOpenChannel: (String) -> Unit,
     onOpenSection: (String) -> Unit,
-    onSignIn: () -> Unit,
 ) {
     val state = rememberScalingLazyListState(initialCenterItemIndex = 0)
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var account by remember { mutableStateOf(Auth.accountName) }
-
-    val accountPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val name = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
-        if (result.resultCode == Activity.RESULT_OK && !name.isNullOrEmpty()) {
-            Auth.accountName = name
-            account = name
-            scope.launch(Dispatchers.IO) { Auth.fetchToken(context as? Activity) }
-        }
-    }
-
     Scaffold(
         timeText = { TimeText() },
         positionIndicator = { PositionIndicator(scalingLazyListState = state) },
@@ -78,63 +50,6 @@ fun LibraryScreen(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 28.dp, bottom = 28.dp, start = 8.dp, end = 8.dp),
             autoCentering = null,
         ) {
-            item { SectionHeader("Account") }
-            item {
-                var tvSignedIn by remember { mutableStateOf(TvAuth.isSignedIn) }
-                // Sign-out needs a deliberate second tap. A single-tap sign-out is far
-                // too easy to hit by accident on a watch — a stray tap during testing
-                // wiped the session and the whole device-code flow had to be redone.
-                var confirmSignOut by remember { mutableStateOf(false) }
-                LaunchedEffect(confirmSignOut) {
-                    if (confirmSignOut) {
-                        kotlinx.coroutines.delay(5000)
-                        confirmSignOut = false
-                    }
-                }
-                Chip(
-                    onClick = {
-                        when {
-                            !tvSignedIn -> onSignIn()
-                            confirmSignOut -> {
-                                TvAuth.signOut()
-                                tvSignedIn = false
-                                confirmSignOut = false
-                            }
-                            else -> confirmSignOut = true
-                        }
-                    },
-                    label = {
-                        Text(
-                            when {
-                                !tvSignedIn -> "Sign in with Google"
-                                confirmSignOut -> "Tap again to sign out"
-                                else -> "Signed in"
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    secondaryLabel = {
-                        Text(
-                            when {
-                                !tvSignedIn -> "For your real home feed"
-                                confirmSignOut -> "Or wait to cancel"
-                                else -> "Your recommendations"
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    icon = { Icon(Icons.Filled.AccountCircle, contentDescription = null) },
-                    colors = when {
-                        !tvSignedIn -> ChipDefaults.primaryChipColors()
-                        confirmSignOut -> ChipDefaults.primaryChipColors()
-                        else -> ChipDefaults.secondaryChipColors()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
             item { SectionHeader("Library") }
             item {
                 Chip(
@@ -246,17 +161,6 @@ fun LibrarySectionScreen(
     var accountChannels by remember { mutableStateOf<List<com.wateruse.weartube.data.Channel>>(emptyList()) }
     var accountPlaylists by remember { mutableStateOf<List<com.wateruse.weartube.data.Playlist>>(emptyList()) }
 
-    LaunchedEffect(section) {
-        // Account data comes from the TV client (InnerTube), NOT the Data API —
-        // GMS/Data-API tokens are rejected for this app (UnregisteredOnApiConsole).
-        if (TvAuth.isSignedIn) {
-            when (section) {
-                "subs" -> accountChannels = com.wateruse.weartube.data.Repo.accountChannels()
-                "playlists" -> accountPlaylists = com.wateruse.weartube.data.Repo.accountPlaylists()
-            }
-        }
-    }
-
     Scaffold(
         timeText = { TimeText() },
         positionIndicator = { PositionIndicator(scalingLazyListState = state) },
@@ -299,9 +203,7 @@ fun LibrarySectionScreen(
                 }
                 "subs" -> {
                     item { SectionHeader("Subscriptions") }
-                    val local = Store.subscriptions()
-                    val accountIds = accountChannels.map { it.id }.toSet()
-                    val list = accountChannels + local.filterNot { it.id in accountIds }
+                    val list = Store.subscriptions()
                     if (list.isEmpty()) item { EmptyNote("Subscribe to channels from their pages.") }
                     items(list, key = { it.id }) { ch ->
                         ChannelRow(ch) { onOpenChannel(ch.id) }
@@ -309,9 +211,7 @@ fun LibrarySectionScreen(
                 }
                 "playlists" -> {
                     item { SectionHeader("Playlists") }
-                    val local = Store.savedPlaylists()
-                    val accountIds = accountPlaylists.map { it.id }.toSet()
-                    val list = accountPlaylists + local.filterNot { it.id in accountIds }
+                    val list = Store.savedPlaylists()
                     if (list.isEmpty()) item { EmptyNote("Save playlists from their pages.") }
                     items(list, key = { it.id }) { p ->
                         PlaylistCard(p) { onOpenPlaylist(p.id) }
