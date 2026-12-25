@@ -1,6 +1,5 @@
 package com.wateruse.weartube.ui
 
-import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,12 +42,6 @@ fun OfflineScreen() {
 
     val importAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
             val displayName = runCatching {
                 context.contentResolver.query(
                     uri,
@@ -62,9 +55,14 @@ fun OfflineScreen() {
             }.getOrNull()
             val title = displayName?.substringBeforeLast('.', displayName)
                 ?.takeIf { it.isNotBlank() } ?: "Local audio"
-            OfflineLibrary.add(uri, title)
-            tracks = OfflineLibrary.tracks()
-            message = "Added to offline music"
+            runCatching {
+                OfflineLibrary.import(context, uri, title)
+            }.onSuccess {
+                tracks = OfflineLibrary.tracks()
+                message = "Copied to offline storage"
+            }.onFailure { error ->
+                message = "Import failed: ${error.message ?: "unknown error"}"
+            }
         }
     }
 
@@ -84,7 +82,7 @@ fun OfflineScreen() {
                 Chip(
                     onClick = { importAudio.launch(arrayOf("audio/*")) },
                     label = { Text("Add audio file") },
-                    secondaryLabel = { Text("Import music stored on this watch") },
+                    secondaryLabel = { Text("Copy audio into this watch's offline storage") },
                     icon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
                     colors = ChipDefaults.primaryChipColors(),
                     modifier = Modifier.fillMaxWidth(),
@@ -92,7 +90,7 @@ fun OfflineScreen() {
             }
             item {
                 Text(
-                    "Local files play without a network connection. YouTube Music Premium downloads stay inside the official YouTube Music app.",
+                    "Imported files are copied to app storage and play without a network connection. YouTube Music Premium downloads stay inside the official YouTube Music app.",
                     style = MaterialTheme.typography.caption2,
                     color = MaterialTheme.colors.secondary,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
@@ -133,13 +131,7 @@ fun OfflineScreen() {
                     )
                     Chip(
                         onClick = {
-                            OfflineLibrary.remove(track.uri)
-                            runCatching {
-                                context.contentResolver.releasePersistableUriPermission(
-                                    Uri.parse(track.uri),
-                                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                )
-                            }
+                            OfflineLibrary.remove(context, track.uri)
                             tracks = OfflineLibrary.tracks()
                             message = "Removed from offline library"
                         },
