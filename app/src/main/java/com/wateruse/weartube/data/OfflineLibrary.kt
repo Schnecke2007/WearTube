@@ -170,7 +170,9 @@ object OfflineLibrary {
         val offlineDir = File(context.filesDir, "offline-music").canonicalFile
         if (file != null) {
             val canonical = runCatching { file.canonicalFile }.getOrNull()
-            if (canonical?.parentFile == offlineDir) canonical.delete()
+            if (canonical != null && canonical.parentFile == offlineDir) {
+                canonical.delete()
+            }
         }
         save(tracks().filterNot { it.uri == uri })
     }
