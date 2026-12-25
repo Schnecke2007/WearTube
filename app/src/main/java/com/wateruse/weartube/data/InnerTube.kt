@@ -26,6 +26,10 @@ object InnerTube {
 
     private val JSON = "application/json".toMediaType()
     private const val BASE = "https://www.youtube.com/youtubei/v1"
+    private const val MUSIC_BASE = "https://music.youtube.com/youtubei/v1"
+    private const val MUSIC_VERSION = "1.20260302.03.01"
+    private const val MUSIC_CLIENT_ID = "67"
+    private const val MUSIC_SONG_FILTER = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
 
     data class PlayerClient(val name: String, val version: String, val headerId: String, val ua: String)
 
@@ -54,6 +58,39 @@ object InnerTube {
             .put("userAgent", WEB_UA)
             .put("platform", "DESKTOP")
     )
+
+    private fun musicContext(): JSONObject = JSONObject().put(
+        "client", JSONObject()
+            .put("clientName", "WEB_REMIX")
+            .put("clientVersion", MUSIC_VERSION)
+            .put("hl", hl())
+            .put("gl", gl())
+            .put("userAgent", WEB_UA)
+            .put("platform", "DESKTOP")
+    )
+
+    /**
+     * YouTube Music's WEB_REMIX transport. Catalog/search/browse requests stay on
+     * music.youtube.com; stream resolution remains a separate player operation.
+     */
+    private fun musicPost(endpoint: String, body: JSONObject): JSONObject {
+        val req = Request.Builder()
+            .url("$MUSIC_BASE/$endpoint?prettyPrint=false")
+            .post(body.toString().toRequestBody(JSON))
+            .header("Content-Type", "application/json")
+            .header("User-Agent", WEB_UA)
+            .header("X-YouTube-Client-Name", MUSIC_CLIENT_ID)
+            .header("X-YouTube-Client-Version", MUSIC_VERSION)
+            .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
+            .header("X-Origin", "https://music.youtube.com")
+            .header("X-Goog-Api-Format-Version", "1")
+            .build()
+        Net.client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("$endpoint HTTP " + resp.code)
+            return JSONObject(resp.body!!.string())
+        }
+    }
 
     private fun playerContext(client: PlayerClient): JSONObject {
         val c = JSONObject()
@@ -111,23 +148,24 @@ object InnerTube {
         return post("player", body, web = false, client = client)
     }
 
-    fun search(query: String, params: String? = null): JSONObject {
-        val body = JSONObject().put("context", webContext()).put("query", query)
+    /** Search the YouTube Music catalog. WearTube intentionally requests songs only. */
+    fun search(query: String, params: String? = MUSIC_SONG_FILTER): JSONObject {
+        val body = JSONObject().put("context", musicContext()).put("query", query)
         if (params != null) body.put("params", params)
-        return post("search", body, web = true)
+        return musicPost("search", body)
     }
 
     fun searchContinuation(token: String): JSONObject =
-        post("search", JSONObject().put("context", webContext()).put("continuation", token), web = true)
+        musicPost("search", JSONObject().put("context", musicContext()).put("continuation", token))
 
     fun browse(browseId: String, params: String? = null): JSONObject {
-        val body = JSONObject().put("context", webContext()).put("browseId", browseId)
+        val body = JSONObject().put("context", musicContext()).put("browseId", browseId)
         if (params != null) body.put("params", params)
-        return post("browse", body, web = true)
+        return musicPost("browse", body)
     }
 
     fun browseContinuation(token: String): JSONObject =
-        post("browse", JSONObject().put("context", webContext()).put("continuation", token), web = true)
+        musicPost("browse", JSONObject().put("context", musicContext()).put("continuation", token))
 
     /**
      * Authenticated write against the TV client (subscribe/unsubscribe/playlist edits).
@@ -227,10 +265,10 @@ object InnerTube {
     }
 
     fun next(videoId: String): JSONObject =
-        post("next", JSONObject().put("context", webContext()).put("videoId", videoId), web = true)
+        musicPost("next", JSONObject().put("context", musicContext()).put("videoId", videoId))
 
     fun nextContinuation(token: String): JSONObject =
-        post("next", JSONObject().put("context", webContext()).put("continuation", token), web = true)
+        musicPost("next", JSONObject().put("context", musicContext()).put("continuation", token))
 
     /** Search suggestions; client=firefox returns plain JSON: ["q", ["s1","s2",...]] */
     fun suggestions(q: String): List<String> {
