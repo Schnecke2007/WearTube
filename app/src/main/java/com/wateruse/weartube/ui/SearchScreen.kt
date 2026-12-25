@@ -35,7 +35,7 @@ private const val KEY_QUERY = "query"
 
 fun searchInputIntent(): Intent {
     val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
-    val remoteInput = RemoteInput.Builder(KEY_QUERY).setLabel("Search YouTube").build()
+    val remoteInput = RemoteInput.Builder(KEY_QUERY).setLabel("Search YouTube Music").build()
     RemoteInputIntentHelper.putRemoteInputsExtra(intent, listOf(remoteInput))
     return intent
 }
@@ -72,7 +72,7 @@ fun SearchScreen(onSearch: (String) -> Unit) {
             item {
                 Chip(
                     onClick = { launcher.launch(searchInputIntent()) },
-                    label = { Text("Search YouTube") },
+                    label = { Text("Search YouTube Music") },
                     icon = { Icon(Icons.Filled.Keyboard, contentDescription = null) },
                     colors = ChipDefaults.primaryChipColors(),
                     modifier = Modifier.fillMaxWidth(),

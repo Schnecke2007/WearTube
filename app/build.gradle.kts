@@ -3,21 +3,36 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Release signing. The keystore is generated on first release build and is
-// NEVER committed (see .gitignore) — losing it means no future update can be
-// installed over an existing install, so back it up outside the repo.
+fun quotedBuildConfig(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+val googleOAuthClientId = providers.gradleProperty("ytOAuthClientId").orNull
+    ?: System.getenv("YT_OAUTH_CLIENT_ID").orEmpty()
+val googleOAuthClientSecret = providers.gradleProperty("ytOAuthClientSecret").orNull
+    ?: System.getenv("YT_OAUTH_CLIENT_SECRET").orEmpty()
+
 val keystoreFile = rootProject.file("weartube.keystore")
 
 android {
     namespace = "com.wateruse.weartube"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.wateruse.weartube"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 5
+        versionName = "0.3.2"
+        buildConfigField("String", "GOOGLE_OAUTH_CLIENT_ID", quotedBuildConfig(googleOAuthClientId))
+        buildConfigField("String", "GOOGLE_OAUTH_CLIENT_SECRET", quotedBuildConfig(googleOAuthClientSecret))
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     signingConfigs {
@@ -33,7 +48,6 @@ android {
 
     buildTypes {
         release {
-            // R8 on: the debug APK is 78MB, mostly unused material-icons-extended.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -63,6 +77,8 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.5.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.5.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    implementation("io.github.yuroyami:kiteaudio-codec-android:0.4.0")
 
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.wear:wear-input:1.2.0")

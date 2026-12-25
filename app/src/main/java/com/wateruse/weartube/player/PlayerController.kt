@@ -10,6 +10,8 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -80,6 +82,8 @@ object PlayerController {
     private var recoveries = 0
     private var positionJob: Job? = null
     private var pendingPlay: Video? = null
+    private var pendingLocal: Pair<Uri, String>? = null
+    private var isLocalPlayback: Boolean = false
 
     private const val MAX_RECOVERIES = 3
     private const val MAX_DOWNSHIFTS = 3
@@ -101,9 +105,15 @@ object PlayerController {
         player = p
         _playerFlow.value = p
         p.addListener(listener)
-        pendingPlay?.let { v ->
-            pendingPlay = null
-            play(v)
+        val local = pendingLocal
+        if (local != null) {
+            pendingLocal = null
+            playLocal(local.first, local.second)
+        } else {
+            pendingPlay?.let { v ->
+                pendingPlay = null
+                play(v)
+            }
         }
     }
 
@@ -113,6 +123,7 @@ object PlayerController {
         _playerFlow.value = null
         positionJob?.cancel()
         _nowPlaying.value = null
+        isLocalPlayback = false
     }
 
     private val listener = object : Player.Listener {
@@ -122,12 +133,19 @@ object PlayerController {
 
         override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_ENDED) {
-                saveCurrentPosition(ended = true)
-                if (Settings.autoplayNext) playNext()
+                if (!isLocalPlayback) {
+                    saveCurrentPosition(ended = true)
+                    if (Settings.autoplayNext) playNext()
+                }
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            if (isLocalPlayback) {
+                _error.value = "Local audio could not be played: ${error.errorCodeName}"
+                _isLoading.value = false
+                return
+            }
             val v = _nowPlaying.value ?: return
             if (recoveries >= MAX_RECOVERIES) {
                 // Prefer the reason we actually diagnosed. ExoPlayer wraps our
@@ -171,6 +189,8 @@ object PlayerController {
 
     /** Start playing a video; [withQueue] replaces the queue (e.g. playlist Play All). */
     fun play(video: Video, withQueue: List<Video>? = null) {
+        isLocalPlayback = false
+        pendingLocal = null
         val p = player
         if (p == null) {
             pendingPlay = video
@@ -207,6 +227,50 @@ object PlayerController {
                 _upNext.value = emptyList()
             }
         }
+    }
+
+    /**
+     * Play a user-selected local audio file. The URI is granted by Android's
+     * Storage Access Framework and is never copied from a YouTube stream.
+     */
+    fun playLocal(uri: Uri, title: String) {
+        val p = player
+        if (p == null) {
+            pendingPlay = null
+            pendingLocal = uri to title
+            return
+        }
+
+        isLocalPlayback = true
+        pendingPlay = null
+        pendingLocal = null
+        stallWatchdog?.cancel()
+        positionJob?.cancel()
+        queue.clear()
+        _upNext.value = emptyList()
+        _error.value = null
+        _isLoading.value = true
+        _bundle.value = null
+        _choice.value = null
+
+        val safeTitle = title.ifBlank { "Local audio" }
+        _nowPlaying.value = Video(
+            id = "local:${Uri.encode(uri.toString())}",
+            title = safeTitle,
+            channel = "Offline music",
+        )
+        val metadata = MediaMetadata.Builder()
+            .setTitle(safeTitle)
+            .setArtist("Offline music")
+            .build()
+        val item = MediaItem.Builder()
+            .setUri(uri)
+            .setMediaMetadata(metadata)
+            .build()
+        p.setMediaItem(item)
+        p.prepare()
+        p.playWhenReady = true
+        _isLoading.value = false
     }
 
     private fun resumePositionMs(video: Video, bundle: StreamBundle): Long {
@@ -317,9 +381,35 @@ object PlayerController {
     }
 
     private fun buildSource(sel: StreamChoice, meta: MediaMetadata, videoId: String): MediaSource {
-        val factory = ProgressiveMediaSource.Factory(RangedDataSource.Factory())
+        val bundle = _bundle.value
+        // The Android Music client supplies a native stream URL. Send that URL
+        // straight to Media3 instead of routing it through the old WearTube
+        // per-URL byte-budget/range-rotation layer. That layer remains in use
+        // for the original YouTube clients, whose URLs need its refresh logic.
+        val directMusic = bundle?.clientIndex == 0 && !bundle.streamUa.isNullOrBlank()
+
+        val dataSourceFactory: DataSource.Factory = if (directMusic) {
+            DefaultHttpDataSource.Factory()
+                .setUserAgent(bundle!!.streamUa)
+                .setAllowCrossProtocolRedirects(true)
+        } else {
+            RangedDataSource.Factory()
+        }
+        val factory = ProgressiveMediaSource.Factory(dataSourceFactory)
+
         fun item(uri: String) = MediaItem.Builder().setUri(uri).setMediaMetadata(meta).build()
-        fun uri(kind: StreamUrls.Kind) = StreamUrls.uriFor(videoId, kind, sel.height)
+        fun uri(kind: StreamUrls.Kind): String {
+            if (directMusic) {
+                val direct = when (kind) {
+                    StreamUrls.Kind.VIDEO -> sel.videoUrl
+                    StreamUrls.Kind.AUDIO -> sel.audioUrl
+                    StreamUrls.Kind.PROGRESSIVE -> sel.muxedUrl
+                }
+                if (!direct.isNullOrBlank()) return direct
+            }
+            return StreamUrls.uriFor(videoId, kind, sel.height)
+        }
+
         return when {
             sel.muxedUrl != null ->
                 factory.createMediaSource(item(uri(StreamUrls.Kind.PROGRESSIVE)))
@@ -369,6 +459,7 @@ object PlayerController {
      * anything just watched is skipped so autoplay cannot loop on one video.
      */
     fun playNext() {
+        if (isLocalPlayback) return
         val queued = queue.removeFirstOrNull()
         if (queued != null) {
             play(queued)
@@ -402,7 +493,9 @@ object PlayerController {
     }
 
     fun stop() {
-        saveCurrentPosition()
+        if (!isLocalPlayback) saveCurrentPosition()
+        isLocalPlayback = false
+        pendingLocal = null
         stallWatchdog?.cancel()
         positionJob?.cancel()
         player?.stop()

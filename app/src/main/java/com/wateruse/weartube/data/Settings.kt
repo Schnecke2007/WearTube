@@ -20,6 +20,6 @@ object Settings {
         set(v) { prefs.edit().putBoolean("autoplayNext", v).apply() }
 
     var audioOnly: Boolean
-        get() = prefs.getBoolean("audioOnly", false)
+        get() = prefs.getBoolean("audioOnly", true)
         set(v) { prefs.edit().putBoolean("audioOnly", v).apply() }
 }

@@ -32,9 +32,7 @@ import androidx.wear.compose.material.TimeText
 import coil3.compose.AsyncImage
 import com.wateruse.weartube.data.Channel
 import com.wateruse.weartube.data.Repo
-import com.wateruse.weartube.data.InnerTube
 import com.wateruse.weartube.data.Store
-import com.wateruse.weartube.data.TvAuth
 import com.wateruse.weartube.data.Video
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -57,8 +55,7 @@ fun ChannelScreen(channelId: String, onOpenVideo: (String) -> Unit) {
         loading = true
         error = null
         subscribed = withContext(Dispatchers.IO) {
-            if (TvAuth.isSignedIn) Store.isSubscribed(channelId) || Repo.accountSubscribed(channelId)
-            else Store.isSubscribed(channelId)
+            Store.isSubscribed(channelId)
         }
         try {
             val (header, page) = Repo.channel(channelId)
@@ -116,11 +113,6 @@ fun ChannelScreen(channelId: String, onOpenVideo: (String) -> Unit) {
                         onClick = {
                             scope.launch(Dispatchers.IO) {
                                 val now = Store.toggleSubscription(ch)
-                                // mirror to the signed-in account when TV auth is present
-                                if (TvAuth.isSignedIn && TvAuth.refreshIfNeeded() != null) {
-                                    if (now) InnerTube.subscribeAccount(ch.id)
-                                    else InnerTube.unsubscribeAccount(ch.id)
-                                }
                                 withContext(Dispatchers.Main) { subscribed = now }
                             }
                         },

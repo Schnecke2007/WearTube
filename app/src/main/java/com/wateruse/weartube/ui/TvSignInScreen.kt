@@ -29,51 +29,57 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-/**
- * Device-code sign-in. The watch only ever DISPLAYS a short code; the user types it
- * into their own browser at google.com/device. No password is handled here.
- */
+/** Google TV-style device-code sign-in. The watch never asks for a password. */
 @Composable
 fun TvSignInScreen(onSignedIn: () -> Unit) {
     var code by remember { mutableStateOf<TvAuth.DeviceCode?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var status by remember { mutableStateOf("Requesting code…") }
+    var status by remember { mutableStateOf("Requesting a sign-in code…") }
     var attempt by remember { mutableIntStateOf(0) }
+    var signedIn by remember { mutableStateOf(TvAuth.isSignedIn) }
 
     LaunchedEffect(attempt) {
-        error = null
-        status = "Requesting code…"
-        code = null
-        val dc = try {
-            withContext(Dispatchers.IO) { TvAuth.requestDeviceCode() }
-        } catch (e: Exception) {
-            error = e.message ?: "Couldn't reach Google"
+        if (signedIn || TvAuth.isSignedIn) {
+            signedIn = true
             return@LaunchedEffect
         }
-        code = dc
-        status = "Waiting for you to approve…"
 
-        // poll until authorized or the code expires (~30 min)
-        val deadline = System.currentTimeMillis() + 30 * 60 * 1000
+        error = null
+        status = "Requesting a sign-in code…"
+        code = null
+
+        val deviceCode = try {
+            withContext(Dispatchers.IO) { TvAuth.requestDeviceCode() }
+        } catch (failure: Exception) {
+            error = failure.message ?: "Could not contact Google."
+            return@LaunchedEffect
+        }
+
+        code = deviceCode
+        status = "Waiting for approval…"
+        val deadline = System.currentTimeMillis() + deviceCode.expiresInSec * 1000L
+
         while (System.currentTimeMillis() < deadline) {
-            delay(dc.intervalSec * 1000L)
-            val done = try {
-                withContext(Dispatchers.IO) { TvAuth.pollOnce(dc.deviceCode) }
-            } catch (e: Exception) {
-                error = when (e.message) {
-                    "access_denied" -> "Approval was declined."
-                    "expired_token" -> "Code expired — tap Retry."
-                    else -> e.message ?: "Sign-in failed"
+            delay(TvAuth.pollIntervalSec * 1000L)
+            val approved = try {
+                withContext(Dispatchers.IO) { TvAuth.pollOnce(deviceCode.deviceCode) }
+            } catch (failure: Exception) {
+                error = when (failure.message) {
+                    "access_denied" -> "The sign-in request was declined."
+                    "expired_token", "device_code_expired" -> "The code expired. Tap Retry."
+                    else -> failure.message ?: "Google sign-in failed."
                 }
                 return@LaunchedEffect
             }
-            if (done) {
-                status = "Signed in!"
+            if (approved) {
+                signedIn = true
+                status = "YouTube account connected."
                 onSignedIn()
                 return@LaunchedEffect
             }
         }
-        error = "Code expired — tap Retry."
+
+        error = "The code expired. Tap Retry to request a new one."
     }
 
     Scaffold(timeText = { TimeText() }) {
@@ -83,61 +89,86 @@ fun TvSignInScreen(onSignedIn: () -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                "Sign in",
+                "YouTube account",
                 style = MaterialTheme.typography.title3,
                 color = MaterialTheme.colors.primary,
+                textAlign = TextAlign.Center,
             )
-            val err = error
-            if (err != null) {
+
+            if (signedIn || TvAuth.isSignedIn) {
                 Text(
-                    err,
-                    style = MaterialTheme.typography.caption2,
+                    "Your Google account is connected.",
+                    style = MaterialTheme.typography.body2,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Chip(
-                    onClick = { attempt++ },
-                    label = { Text("Retry") },
+                    onClick = {
+                        TvAuth.signOut()
+                        signedIn = false
+                        attempt++
+                    },
+                    label = { Text("Sign out") },
                     colors = ChipDefaults.secondaryChipColors(),
                 )
+                Chip(
+                    onClick = onSignedIn,
+                    label = { Text("Done") },
+                    colors = ChipDefaults.primaryChipColors(),
+                )
             } else {
-                Text(
-                    "On your phone, open",
-                    style = MaterialTheme.typography.caption2,
-                    color = MaterialTheme.colors.secondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    "google.com/device",
-                    style = MaterialTheme.typography.caption1,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    "and enter",
-                    style = MaterialTheme.typography.caption2,
-                    color = MaterialTheme.colors.secondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                )
-                Text(
-                    code?.userCode ?: "· · · · ·",
-                    style = MaterialTheme.typography.title2,
-                    color = MaterialTheme.colors.primary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                )
-                Text(
-                    status,
-                    style = MaterialTheme.typography.caption3,
-                    color = MaterialTheme.colors.secondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                val currentError = error
+                if (currentError != null) {
+                    Text(
+                        currentError,
+                        style = MaterialTheme.typography.caption2,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Chip(
+                        onClick = { attempt++ },
+                        label = { Text("Retry") },
+                        colors = ChipDefaults.secondaryChipColors(),
+                    )
+                } else {
+                    Text(
+                        "On your phone or computer, open",
+                        style = MaterialTheme.typography.caption2,
+                        color = MaterialTheme.colors.secondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        code?.url ?: "google.com/device",
+                        style = MaterialTheme.typography.caption1,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "Enter this code",
+                        style = MaterialTheme.typography.caption2,
+                        color = MaterialTheme.colors.secondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    )
+                    Text(
+                        code?.userCode ?: "· · · · ·",
+                        style = MaterialTheme.typography.title2,
+                        color = MaterialTheme.colors.primary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    )
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.caption3,
+                        color = MaterialTheme.colors.secondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }
