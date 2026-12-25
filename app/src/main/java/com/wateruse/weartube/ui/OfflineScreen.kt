@@ -57,7 +57,7 @@ fun OfflineScreen() {
             val title = displayName?.substringBeforeLast('.', displayName)
                 ?.takeIf { it.isNotBlank() } ?: "Local audio"
             runCatching {
-                OfflineLibrary.import(context, uri, title)
+                OfflineLibrary.importTrack(context, uri, title)
             }.onSuccess {
                 tracks = OfflineLibrary.tracks()
                 message = "Copied to offline storage"
