@@ -10,6 +10,8 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -379,9 +381,35 @@ object PlayerController {
     }
 
     private fun buildSource(sel: StreamChoice, meta: MediaMetadata, videoId: String): MediaSource {
-        val factory = ProgressiveMediaSource.Factory(RangedDataSource.Factory())
+        val bundle = _bundle.value
+        // The Android Music client supplies a native stream URL. Send that URL
+        // straight to Media3 instead of routing it through the old WearTube
+        // per-URL byte-budget/range-rotation layer. That layer remains in use
+        // for the original YouTube clients, whose URLs need its refresh logic.
+        val directMusic = bundle?.clientIndex == 0 && !bundle.streamUa.isNullOrBlank()
+
+        val dataSourceFactory: DataSource.Factory = if (directMusic) {
+            DefaultHttpDataSource.Factory()
+                .setUserAgent(bundle!!.streamUa)
+                .setAllowCrossProtocolRedirects(true)
+        } else {
+            RangedDataSource.Factory()
+        }
+        val factory = ProgressiveMediaSource.Factory(dataSourceFactory)
+
         fun item(uri: String) = MediaItem.Builder().setUri(uri).setMediaMetadata(meta).build()
-        fun uri(kind: StreamUrls.Kind) = StreamUrls.uriFor(videoId, kind, sel.height)
+        fun uri(kind: StreamUrls.Kind): String {
+            if (directMusic) {
+                val direct = when (kind) {
+                    StreamUrls.Kind.VIDEO -> sel.videoUrl
+                    StreamUrls.Kind.AUDIO -> sel.audioUrl
+                    StreamUrls.Kind.PROGRESSIVE -> sel.muxedUrl
+                }
+                if (!direct.isNullOrBlank()) return direct
+            }
+            return StreamUrls.uriFor(videoId, kind, sel.height)
+        }
+
         return when {
             sel.muxedUrl != null ->
                 factory.createMediaSource(item(uri(StreamUrls.Kind.PROGRESSIVE)))

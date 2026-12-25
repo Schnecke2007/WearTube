@@ -76,7 +76,7 @@ jobs:
           Schnecke Music for Wear OS.
 
           Included:
-          - YouTube Music catalogue, search and playback using an Android Music player-client attempt with original WearTube clients as fallback.
+          - YouTube Music playback using the Android Music player client with direct Media3 HTTP streaming; original WearTube ranged-stream clients remain as fallback.
           - Google device-code sign-in for the YouTube read-only scope (requires the repository Actions secrets YT_OAUTH_CLIENT_ID and YT_OAUTH_CLIENT_SECRET, configured from a Google OAuth client of type TVs and Limited Input devices).
           - Local offline conversion of user-selected audio files to MP3, saved in private app storage.
 

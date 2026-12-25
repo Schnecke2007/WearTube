@@ -68,7 +68,7 @@ imported.
 ## Releases
 
 Schnecke Music APK builds are published on this repository's GitHub Releases
-page. Version 0.3.1 is a Wear OS debug APK intended for direct testing; it is
+page. Version 0.3.2 is a Wear OS debug APK intended for direct testing; it is
 not a Play Store production-signed package.
 
 ## Install on Wear OS
@@ -110,7 +110,8 @@ app/build/outputs/apk/debug/app-debug.apk
 The app uses the YouTube Music WEB_REMIX client for catalogue, search, browse,
 suggestions, and Music next-page data. The media player uses Media3/ExoPlayer and the original WearTube ranged-stream
 resolver, with an Android Music player-client attempt first for Music catalogue
-tracks and the original YouTube clients as fallback. YouTube Music's
+tracks. Its direct stream URLs go straight to Media3; the original YouTube
+clients retain the original WearTube ranged-stream fallback. YouTube Music's
 unofficial internal endpoints can change without notice.
 
 Schnecke Music is an unofficial independent client. It is not affiliated with,
