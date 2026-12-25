@@ -27,6 +27,8 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
+import androidx.wear.compose.material.Chip
+import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.PositionIndicator
@@ -42,6 +44,7 @@ fun HomeScreen(
     onOpenSearch: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenNowPlaying: () -> Unit,
+    onOpenOffline: () -> Unit,
 ) {
     val state = rememberScalingLazyListState(initialCenterItemIndex = 0)
     var feed by remember { mutableStateOf<Repo.HomeFeed?>(null) }
@@ -55,7 +58,7 @@ fun HomeScreen(
         try {
             feed = Repo.homeFeed()
         } catch (e: Exception) {
-            error = friendlyError(e, "Couldn't load feed")
+            error = friendlyError(e, "Couldn't load music")
         }
         loading = false
     }
@@ -101,6 +104,17 @@ fun HomeScreen(
                 }
             }
 
+            item {
+                Chip(
+                    onClick = onOpenOffline,
+                    label = { Text("Offline music") },
+                    secondaryLabel = { Text("Play audio stored on this watch") },
+                    icon = { Icon(Icons.Filled.MusicNote, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
             if (loading) {
                 item { CenteredSpinner() }
             } else if (error != null) {
@@ -123,7 +137,7 @@ fun HomeScreen(
                     if (f.subscriptionVideos.isEmpty() && f.forYou.isEmpty()) {
                         item {
                             Text(
-                                "Search for videos and subscribe to channels — your feed builds itself from there.",
+                                "Search YouTube Music for songs. Your music recommendations appear here when available.",
                                 style = MaterialTheme.typography.caption1,
                                 color = MaterialTheme.colors.secondary,
                                 textAlign = TextAlign.Center,
